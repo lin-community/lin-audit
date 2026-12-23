@@ -6,11 +6,21 @@ Zero `unsafe`, zero FFI, and pure registry dependencies (`toml`, `semver`).
 
 ## Installation
 
+### CLI
+
+Install the `lin-audit` binary via `lin install`:
+
+```sh
+lin install lin-community/lin-audit
+```
+
+### Library
+
 Add `lin-audit` to your `lin.toml` (using an underscore alias per C16):
 
 ```toml
 [dependencies]
-lin_audit = { pkg = "lin-community/lin-audit", version = ">=0.1.0" }
+lin_audit = { pkg = "lin-community/lin-audit", version = ">=0.2.0" }
 ```
 
 ## Quick Start
@@ -39,7 +49,7 @@ pub fun RunAudit(rootDir: String) {
 }
 ```
 
-A CLI wrapper is provided at [`cmd/lin-audit/main.lin`](cmd/lin-audit/main.lin) (kept outside library `src/` per C14).
+A CLI entrypoint is provided at [`cmd/lin-audit/main.lin`](cmd/lin-audit/main.lin) (exposed as `[[bin]]` and kept outside library `src/` per C14).
 
 ## Public API
 
@@ -95,8 +105,8 @@ Measured on `aarch64-macos` with `lin 0.20.2` (`lin bench . --samples 5 --time 2
 
 - Lexical line-oriented scanner (with comment/string masking) rather than a full compiler AST parser; complex multi-line `match` or `spawn` constructs may require manual review.
 - Symbolic links and `.git`, `.lin`, `node_modules`, and `target` directories are skipped during workspace traversal.
-- `cmd/lin-audit/main.lin` is shipped without a local path dependency sub-manifest; build it against the published `lin-community/lin-audit` package.
-- Requires Lin `>=0.20.0` (verified on `0.20.2`).
+- `cmd/lin-audit/main.lin` is exposed via `[[bin]]` for `lin install lin-community/lin-audit` and `lin build cmd/lin-audit`.
+- Requires Lin `>=0.21.0` (verified on `0.21.0`).
 
 ## Links
 

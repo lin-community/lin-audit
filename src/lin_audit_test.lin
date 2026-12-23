@@ -356,7 +356,7 @@ fun TestFormatTerminalJsonAndSarifStrict(t: ^testing.Test) {
 		}
 	}
 	t.Equal(driver.GetStr("name"), .Some("lin-audit"))
-	t.Equal(driver.GetStr("version"), .Some("0.1.0"))
+	t.Equal(driver.GetStr("version"), .Some("0.2.0"))
 	let rules = match driver.GetArr("rules") {
 		.Some(rs) => rs
 		.None => {

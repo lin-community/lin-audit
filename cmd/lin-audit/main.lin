@@ -1,12 +1,9 @@
-//! CLI entrypoint wrapper for `lin-audit` (kept outside library `src/` per C14).
+//! CLI entrypoint for `lin-audit` (kept outside library `src/` per C14).
 //!
-//! To build as a standalone binary against the published package, add:
-//! ```toml
-//! [dependencies]
-//! lin_audit = { pkg = "lin-community/lin-audit", version = ">=0.1.0" }
-//! ```
+//! Install globally via `lin install lin-community/lin-audit`, or build from the
+//! package root via `lin build cmd/lin-audit -o lin-audit`.
 
-import lin_audit
+import src as lin_audit
 import std.os
 
 fun HasNoColorEnv() -> Bool {

@@ -6,11 +6,21 @@
 
 ## 安装
 
+### 命令行工具（CLI）
+
+通过 `lin install` 直接安装 `lin-audit` 可执行文件：
+
+```sh
+lin install lin-community/lin-audit
+```
+
+### 作为库引入
+
 由于包名包含连字符，按 C16 规范在 `lin.toml` 中使用下划线内联表别名引入：
 
 ```toml
 [dependencies]
-lin_audit = { pkg = "lin-community/lin-audit", version = ">=0.1.0" }
+lin_audit = { pkg = "lin-community/lin-audit", version = ">=0.2.0" }
 ```
 
 ## 快速开始
@@ -38,7 +48,7 @@ pub fun RunAudit(rootDir: String) {
 }
 ```
 
-命令行入口位于 [`cmd/lin-audit/main.lin`](cmd/lin-audit/main.lin)（遵循 C14 与库 `src/` 隔离）。
+命令行入口位于 [`cmd/lin-audit/main.lin`](cmd/lin-audit/main.lin)（已声明为 `[[bin]]`，遵循 C14 与库 `src/` 隔离）。
 
 ## 公开 API
 
@@ -90,8 +100,8 @@ pub fun RunAudit(rootDir: String) {
 
 - 基于行扫描与注释/字符串掩码的轻量词法分析器，而非完整编译器 AST 解析；极复杂的跨行 `match` / `spawn` 建议结合人工复核。
 - 遍历工作区时自动跳过符号链接以及 `.git`、`.lin`、`node_modules`、`target` 目录。
-- `cmd/lin-audit/main.lin` 不附带含本地路径依赖的子 `lin.toml`，需配合已发布的 `lin-community/lin-audit` 包构建。
-- 最低兼容 Lin `>=0.20.0`（于 `0.20.2` 验证）。
+- `cmd/lin-audit/main.lin` 已通过 `[[bin]]` 暴露，可直接通过 `lin install lin-community/lin-audit` 或 `lin build cmd/lin-audit` 构建。
+- 最低兼容 Lin `>=0.21.0`（于 `0.21.0` 验证）。
 
 ## 相关链接
 
