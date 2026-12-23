@@ -1,0 +1,99 @@
+# lin-audit
+
+纯 Lin 实现的工作区静态检查、依赖审计与 C1–C20 规范扫描库（兼 CLI 包装器）。支持圆角细框终端报表（尊重 `NO_COLOR`）、JSON 以及可直接接入 GitHub Code Scanning 的 SARIF 2.1.0 报告。
+
+零 `unsafe`、零 FFI，仅依赖纯注册表包 `toml` 与 `semver`。
+
+## 安装
+
+由于包名包含连字符，按 C16 规范在 `lin.toml` 中使用下划线内联表别名引入：
+
+```toml
+[dependencies]
+lin_audit = { pkg = "lin-community/lin-audit", version = ">=0.1.0" }
+```
+
+## 快速开始
+
+```lin
+import lin_audit
+import std.os
+
+pub fun RunAudit(rootDir: String) {
+	let opts = lin_audit.AuditOptions{
+		maxFileLines: 600
+		maxTestLines: 800
+		allowUnsafe: false
+		allowFfi: false
+		checkC1ToC20: true
+	}
+	match lin_audit.AuditWorkspace(rootDir, opts) {
+		.Ok(report) => {
+			os.WriteStdout(lin_audit.FormatTerminal(report, false))
+			_ = lin_audit.FormatJson(report)
+			_ = lin_audit.FormatSarif(report)
+		}
+		.Err(e) => os.WriteStderr("error: " + e + "\n")
+	}
+}
+```
+
+命令行入口位于 [`cmd/lin-audit/main.lin`](cmd/lin-audit/main.lin)（遵循 C14 与库 `src/` 隔离）。
+
+## 公开 API
+
+- `Severity`：`Info`、`Warn`、`Error`（提供 `AsString()`、`SarifLevel()`、`Badge()`、`Equals(other)`）
+- `Finding`：`{ ruleId: String; severity: Severity; file: String; line: I64; message: String }`
+- `AuditOptions`：`{ maxFileLines: I64 = 600; maxTestLines: I64 = 800; allowUnsafe: Bool = false; allowFfi: Bool = false; checkC1ToC20: Bool = true }`
+- `AuditReport`：`{ filesScanned: I64; findings: List[Finding] }`（提供 `ErrorCount()`、`WarnCount()`、`InfoCount()`、`Passed()`）
+- `AuditWorkspace(rootDir: String, opts: AuditOptions) -> AuditReport ! String`
+- `FormatTerminal(report: AuditReport, noColor: Bool) -> String`
+- `FormatJson(report: AuditReport) -> String`
+- `FormatSarif(report: AuditReport) -> String`
+- `RuleCatalog() -> List[RuleMeta]`
+- `AuditManifestText` / `AuditLockfileText` / `AuditFileEncoding` / `AuditLinSourceText` / `CheckUtf8BomCrlf`
+
+## 内置规则（17 条）
+
+| 规则编号 | 级别 | 说明 |
+| :--- | :---: | :--- |
+| `MANIFEST001` | `Error` | `lin.toml` 或 `lin.lock` 残留本地路径依赖。 |
+| `MANIFEST002` | `Warn` | `[package]` 缺少或为空：`description`、`description_zh`、`license`、`lin`。 |
+| `MANIFEST003` | `Error` | 含连字符的注册表依赖未起下划线内联表别名（C16）。 |
+| `MANIFEST004` | `Error` | 非法 SemVer 版本号、版本号带 `v` 前缀或 `lin.lock` 版本不满足约束。 |
+| `MANIFEST005` | `Error` | 在 `lin.toml` 手写 `pure` 字段（应由索引器自动识别）。 |
+| `MANIFEST006` | `Error` | `lin.toml` 或 `lin.lock` TOML 语法错误。 |
+| `HYGIENE001` | `Error` | 文件开头存在 UTF-8 BOM（`EF BB BF`）。 |
+| `HYGIENE002` | `Warn` | 检测到 CRLF（`\r\n`）行尾。 |
+| `HYGIENE003` | `Warn` | 源码行数超过限制（默认非测试 `600` 行 / 测试 `800` 行）。 |
+| `HYGIENE004` | `Error` | 存在本机用户绝对路径前缀或旧仓库地址泄漏。 |
+| `SAFE001` | `Error` | 非测试源码出现 `std.ffi` / `core.ffi` / `@Extern` / `@Link`。 |
+| `SAFE002` | `Error` | 在 `allowUnsafe = false` 时出现 `unsafe`。 |
+| `LIN001` | `Warn` | 调用即将废弃的 `I64ToString`，建议改为 `x.ToString()`（C15）。 |
+| `LIN002` | `Error` | 顶层 `const Array` 声明，建议改为 `.rodata Slice[T]`（C3）。 |
+| `LIN003` | `Error` | 库目录 `src/` 内定义了 `pub fun Main()`（C14）。 |
+| `LIN004` | `Error` | `match` 分支 `=>` 后直接跟裸 `for` 循环，需加 `{ for ... }`（`ISSUE-071`）。 |
+| `LIN005` | `Warn` | `spawn` 块内早退 `return` 可能丢失返回值（C2 / `ISSUE-057`）。 |
+
+## 性能基线（Performance Baselines）
+
+实测环境：`aarch64-macos` / `lin 0.20.2`（`lin bench . --samples 5 --time 200ms`）：
+
+| 基准项 | 中位数（Median） | 吞吐（Throughput） | B/op | allocs/op |
+| :--- | :---: | :---: | :---: | :---: |
+| `BenchScanSingleFile20KB` | `4.8 ms` | `4.1 MB/s` | `1 B` | `0` |
+| `BenchAuditLockfile50Pkgs` | `4.7 ms` | `2.6 MB/s` | `183.4 KB` | `2168` |
+| `BenchFormatSarif100` | `755.2 us` | `-` | `40.9 KB` | `307` |
+| `BenchCheckUtf8BomCrlf` | `262.3 us` | `74.8 MB/s` | `0 B` | `0` |
+
+## 已知限制（Known Limitations）
+
+- 基于行扫描与注释/字符串掩码的轻量词法分析器，而非完整编译器 AST 解析；极复杂的跨行 `match` / `spawn` 建议结合人工复核。
+- 遍历工作区时自动跳过符号链接以及 `.git`、`.lin`、`node_modules`、`target` 目录。
+- `cmd/lin-audit/main.lin` 不附带含本地路径依赖的子 `lin.toml`，需配合已发布的 `lin-community/lin-audit` 包构建。
+- 最低兼容 Lin `>=0.20.0`（于 `0.20.2` 验证）。
+
+## 相关链接
+
+- Lin 官方仓库：https://github.com/linlang-dev/lin
+- 开源协议：Apache-2.0

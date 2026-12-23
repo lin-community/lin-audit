@@ -1,0 +1,489 @@
+//! Byte-level encoding hygiene and Lin source code static analyzer (`C1-C20`, `ISSUE-071`).
+
+import std.strings
+
+/// Summary of UTF-8 BOM and CRLF line-ending inspection for a raw file buffer.
+pub struct EncodingCheckResult {
+	pub hasBom: Bool
+	pub crlfLine: I64
+	pub lineCount: I64
+}
+
+/// Inspects raw bytes for a UTF-8 BOM, first CRLF line number (0 if none), and total line count.
+@NoGC
+pub fun CheckUtf8BomCrlf(data: Slice[U8]) -> EncodingCheckResult {
+	let n = data.Len()
+	let hasBom = n >= 3 && data[0] == 0xEFu8 && data[1] == 0xBBu8 && data[2] == 0xBFu8
+	var crlfLine: I64 = 0
+	var line: I64 = 1
+	var i: I64 = if hasBom { 3 } else { 0 }
+	for i < n {
+		let b = data[i]
+		if b == b'\r' && i + 1 < n && data[i + 1] == b'\n' {
+			if crlfLine == 0 {
+				crlfLine = line
+			}
+			line += 1
+			i += 2
+			continue
+		}
+		if b == b'\n' {
+			line += 1
+		}
+		i += 1
+	}
+	let totalLines: I64 = if n == 0 || hasBom && n == 3 {
+		0
+	} else if data[n - 1] == b'\n' {
+		line - 1
+	} else {
+		line
+	}
+	EncodingCheckResult{ hasBom: hasBom; crlfLine: crlfLine; lineCount: totalLines }
+}
+
+@NoGC
+fun IsIdentChar(b: U8) -> Bool {
+	b >= b'a' && b <= b'z' || b >= b'A' && b <= b'Z' || b >= b'0' && b <= b'9' || b == b'_'
+}
+
+@NoGC
+fun BytesIndexOf(hay: Slice[U8], needle: Slice[U8], start: I64) -> I64 {
+	let n = hay.Len()
+	let w = needle.Len()
+	if w == 0 { return start }
+	if start < 0 || start + w > n { return -1 }
+	let first = needle[0]
+	let limit = n - w
+	var i = start
+	for i <= limit {
+		if hay[i] == first {
+			var j: I64 = 1
+			for j < w && hay[i + j] == needle[j] {
+				j += 1
+			}
+			if j == w { return i }
+		}
+		i += 1
+	}
+	-1
+}
+
+@NoGC
+fun BytesContains(hay: Slice[U8], needle: Slice[U8]) -> Bool {
+	BytesIndexOf(hay, needle, 0) >= 0
+}
+
+@NoGC
+fun BytesContainsByte(hay: Slice[U8], b: U8) -> Bool {
+	var i: I64 = 0
+	let n = hay.Len()
+	for i < n {
+		if hay[i] == b { return true }
+		i += 1
+	}
+	false
+}
+
+@NoGC
+fun BytesContainsWord(code: Slice[U8], word: Slice[U8]) -> Bool {
+	let n = code.Len()
+	let w = word.Len()
+	if w == 0 || n < w { return false }
+	var start: I64 = 0
+	for start + w <= n {
+		let pos = BytesIndexOf(code, word, start)
+		if pos < 0 { return false }
+		let leftOk = pos == 0 || !IsIdentChar(code[pos - 1])
+		let rightIdx = pos + w
+		let rightOk = rightIdx >= n || !IsIdentChar(code[rightIdx])
+		if leftOk && rightOk { return true }
+		start = pos + 1
+	}
+	false
+}
+
+@NoGC
+fun BytesTrim(s: Slice[U8]) -> Slice[U8] {
+	var a: I64 = 0
+	var b = s.Len()
+	for a < b && (s[a] == b' ' || s[a] == b'\t' || s[a] == b'\r') {
+		a += 1
+	}
+	for b > a && (s[b - 1] == b' ' || s[b - 1] == b'\t' || s[b - 1] == b'\r') {
+		b -= 1
+	}
+	s[a..b]
+}
+
+@NoGC
+fun BytesStartsWith(s: Slice[U8], prefix: Slice[U8]) -> Bool {
+	let p = prefix.Len()
+	if s.Len() < p { return false }
+	var i: I64 = 0
+	for i < p {
+		if s[i] != prefix[i] { return false }
+		i += 1
+	}
+	true
+}
+
+@NoGC
+fun BytesHasBareForAfterFatArrow(code: Slice[U8]) -> Bool {
+	let n = code.Len()
+	var start: I64 = 0
+	let arrow = "=>".Bytes()
+	for start + 2 <= n {
+		let pos = BytesIndexOf(code, arrow, start)
+		if pos < 0 { return false }
+		var j = pos + 2
+		for j < n && (code[j] == b' ' || code[j] == b'\t') {
+			j += 1
+		}
+		if j + 3 <= n && code[j] == b'f' && code[j + 1] == b'o' && code[j + 2] == b'r' {
+			let after = j + 3
+			if after >= n || !IsIdentChar(code[after]) { return true }
+		}
+		start = pos + 2
+	}
+	false
+}
+
+fun HasConstArrayDeclBytes(code: Slice[U8], arrTok: Slice[U8], eqArrTok: Slice[U8]) -> Bool {
+	let t = BytesTrim(code)
+	if !BytesStartsWith(t, "const ".Bytes()) && !BytesStartsWith(t, "pub const ".Bytes()) {
+		return false
+	}
+	BytesContains(t, arrTok) || BytesContains(t, eqArrTok)
+}
+
+fun IsInLibrarySrc(relPath: String) -> Bool {
+	let norm = NormalizeRelPath(relPath)
+	norm.StartsWith("src/") || norm.Contains("/src/")
+}
+
+struct MaskState {
+	inBlockComment: Bool
+	inString: Bool
+	inChar: Bool
+}
+
+fun NeedsMasking(line: Slice[U8], state: MaskState) -> Bool {
+	if state.inBlockComment || state.inString || state.inChar { return true }
+	var i: I64 = 0
+	let n = line.Len()
+	for i < n {
+		let b = line[i]
+		if b == b'/' || b == b'"' || b == b'\'' { return true }
+		i += 1
+	}
+	false
+}
+
+fun StripCommentsAndStringsBytes(line: Slice[U8], var state: MaskState, scratch: List[U8]) -> Slice[U8] {
+	if !NeedsMasking(line, state) { return line }
+	scratch.Clear()
+	let n = line.Len()
+	var i: I64 = 0
+	for i < n {
+		let b = line[i]
+		let next: U8 = if i + 1 < n { line[i + 1] } else { 0u8 }
+		if state.inBlockComment {
+			if b == b'*' && next == b'/' {
+				state.inBlockComment = false
+				scratch.Push(b' ')
+				scratch.Push(b' ')
+				i += 2
+			} else {
+				scratch.Push(b' ')
+				i += 1
+			}
+			continue
+		}
+		if state.inString {
+			if b == b'\\' && i + 1 < n {
+				scratch.Push(b' ')
+				scratch.Push(b' ')
+				i += 2
+				continue
+			}
+			if b == b'"' {
+				state.inString = false
+			}
+			scratch.Push(b' ')
+			i += 1
+			continue
+		}
+		if state.inChar {
+			if b == b'\\' && i + 1 < n {
+				scratch.Push(b' ')
+				scratch.Push(b' ')
+				i += 2
+				continue
+			}
+			if b == b'\'' {
+				state.inChar = false
+			}
+			scratch.Push(b' ')
+			i += 1
+			continue
+		}
+		if b == b'/' && next == b'/' { break }
+		if b == b'/' && next == b'*' {
+			state.inBlockComment = true
+			scratch.Push(b' ')
+			scratch.Push(b' ')
+			i += 2
+			continue
+		}
+		if b == b'"' {
+			state.inString = true
+			scratch.Push(b' ')
+			i += 1
+			continue
+		}
+		if b == b'\'' {
+			state.inChar = true
+			scratch.Push(b' ')
+			i += 1
+			continue
+		}
+		scratch.Push(b)
+		i += 1
+	}
+	scratch.AsSlice()
+}
+
+@NoGC
+fun CountBraceDeltaBytes(code: Slice[U8]) -> I64 {
+	var delta: I64 = 0
+	var i: I64 = 0
+	let n = code.Len()
+	for i < n {
+		let b = code[i]
+		if b == b'{' {
+			delta += 1
+		} else if b == b'}' {
+			delta -= 1
+		}
+		i += 1
+	}
+	delta
+}
+
+fun CheckLineLeaksBytes(relPath: String, rawLine: Slice[U8], lineNum: I64, macPrefix: Slice[U8], linuxPrefix: Slice[U8], legacyRepo: Slice[U8], findings: List[Finding]) {
+	if BytesContains(rawLine, macPrefix) || BytesContains(rawLine, linuxPrefix) {
+		findings.Push(Finding{
+			ruleId: "HYGIENE004"
+			severity: .Error
+			file: relPath
+			line: lineNum
+			message: "hardcoded local filesystem user path detected"
+		})
+	} else if BytesContains(rawLine, legacyRepo) {
+		findings.Push(Finding{
+			ruleId: "HYGIENE004"
+			severity: .Error
+			file: relPath
+			line: lineNum
+			message: "legacy repository URL detected; use linlang-dev/lin"
+		})
+	}
+}
+
+fun CheckLineLeaks(relPath: String, rawLine: String, lineNum: I64, findings: List[Finding]) {
+	let macPrefix = "/Use" + "rs/"
+	let linuxPrefix = "/ho" + "me/"
+	let legacyRepo = "mogu" + "d/lin"
+	CheckLineLeaksBytes(relPath, rawLine.Bytes(), lineNum, macPrefix.Bytes(), linuxPrefix.Bytes(), legacyRepo.Bytes(), findings)
+}
+
+/// Checks encoding hygiene (`HYGIENE001`, `HYGIENE002`, `HYGIENE003`) for any text file.
+pub fun AuditFileEncoding(relPath: String, rawBytes: Slice[U8], isLinFile: Bool, opts: AuditOptions, findings: List[Finding]) -> EncodingCheckResult {
+	let enc = CheckUtf8BomCrlf(rawBytes)
+	if enc.hasBom {
+		findings.Push(Finding{
+			ruleId: "HYGIENE001"
+			severity: .Error
+			file: relPath
+			line: 1
+			message: "file starts with a UTF-8 BOM; save as UTF-8 without BOM"
+		})
+	}
+	if enc.crlfLine > 0 {
+		findings.Push(Finding{
+			ruleId: "HYGIENE002"
+			severity: .Warn
+			file: relPath
+			line: enc.crlfLine
+			message: "CRLF line endings detected; normalize to LF"
+		})
+	}
+	if isLinFile {
+		let maxLines = if IsTestFile(relPath) { opts.maxTestLines } else { opts.maxFileLines }
+		if maxLines > 0 && enc.lineCount > maxLines {
+			findings.Push(Finding{
+				ruleId: "HYGIENE003"
+				severity: .Warn
+				file: relPath
+				line: enc.lineCount
+				message: "file has " + enc.lineCount.ToString() + " lines (limit " + maxLines.ToString() + ")"
+			})
+		}
+	}
+	enc
+}
+
+/// Audits a `.lin` source file's text contents for hygiene, safety, and C1-C20 rules.
+pub fun AuditLinSourceText(relPath: String, src: String, opts: AuditOptions, findings: List[Finding]) {
+	let isTest = IsTestFile(relPath)
+	let inLibSrc = IsInLibrarySrc(relPath)
+	let macPrefixStr = "/Use" + "rs/"
+	let linuxPrefixStr = "/ho" + "me/"
+	let legacyRepoStr = "mogu" + "d/lin"
+	let stdFfiStr = "std." + "ffi"
+	let coreFfiStr = "core." + "ffi"
+	let attrExtStr = "@Ext" + "ern"
+	let attrLnkStr = "@Li" + "nk"
+	let unsafeKwStr = "un" + "safe"
+	let i64ToStrStr = "I64To" + "String"
+	let pubMainStr = "pub fun " + "Main("
+	let arrTokStr = ": Arr" + "ay["
+	let eqArrTokStr = ":Arr" + "ay["
+
+	let macPrefix = macPrefixStr.Bytes()
+	let linuxPrefix = linuxPrefixStr.Bytes()
+	let legacyRepo = legacyRepoStr.Bytes()
+	let stdFfi = stdFfiStr.Bytes()
+	let coreFfi = coreFfiStr.Bytes()
+	let attrExt = attrExtStr.Bytes()
+	let attrLnk = attrLnkStr.Bytes()
+	let unsafeKw = unsafeKwStr.Bytes()
+	let i64ToStr = i64ToStrStr.Bytes()
+	let pubMain = pubMainStr.Bytes()
+	let arrTok = arrTokStr.Bytes()
+	let eqArrTok = eqArrTokStr.Bytes()
+	let matchKw = "match".Bytes()
+	let spawnKw = "spawn".Bytes()
+	let returnKw = "return".Bytes()
+
+	var mask = MaskState{ inBlockComment: false; inString: false; inChar: false }
+	let scratch: List[U8] = []
+	var braceDepth: I64 = 0
+	let matchDepths: List[I64] = []
+	let spawnDepths: List[I64] = []
+
+	let srcBytes = src.Bytes()
+	let n = srcBytes.Len()
+	var lineNum: I64 = 1
+	var lineStart: I64 = 0
+	var i: I64 = 0
+	for i <= n {
+		if i == n || srcBytes[i] == b'\n' {
+			var lineEnd = i
+			if lineEnd > lineStart && srcBytes[lineEnd - 1] == b'\r' {
+				lineEnd -= 1
+			}
+			let rawLine = srcBytes[lineStart..lineEnd]
+			CheckLineLeaksBytes(relPath, rawLine, lineNum, macPrefix, linuxPrefix, legacyRepo, findings)
+
+			let code = StripCommentsAndStringsBytes(rawLine, var mask, scratch)
+			let hasOpenBrace = BytesContainsByte(code, b'{')
+
+			if !opts.allowFfi && !isTest {
+				if BytesContains(code, stdFfi) || BytesContains(code, coreFfi) || BytesContains(code, attrExt) || BytesContains(code, attrLnk) {
+					findings.Push(Finding{
+						ruleId: "SAFE001"
+						severity: .Error
+						file: relPath
+						line: lineNum
+						message: "forbidden FFI import or attribute in non-test source"
+					})
+				}
+			}
+
+			if !opts.allowUnsafe && BytesContainsWord(code, unsafeKw) {
+				findings.Push(Finding{
+					ruleId: "SAFE002"
+					severity: .Error
+					file: relPath
+					line: lineNum
+					message: "unsafe block or keyword found while allowUnsafe is false"
+				})
+			}
+
+			if opts.checkC1ToC20 {
+				if BytesContainsWord(code, i64ToStr) {
+					findings.Push(Finding{
+						ruleId: "LIN001"
+						severity: .Warn
+						file: relPath
+						line: lineNum
+						message: "deprecated " + i64ToStrStr + " call; use x.ToString() instead (C15)"
+					})
+				}
+
+				if braceDepth == 0 && HasConstArrayDeclBytes(code, arrTok, eqArrTok) {
+					findings.Push(Finding{
+						ruleId: "LIN002"
+						severity: .Error
+						file: relPath
+						line: lineNum
+						message: "top-level const Array declaration; use .rodata Slice[T] instead (C3)"
+					})
+				}
+
+				if inLibSrc && !isTest && BytesContains(code, pubMain) {
+					findings.Push(Finding{
+						ruleId: "LIN003"
+						severity: .Error
+						file: relPath
+						line: lineNum
+						message: "library src/ must not define " + pubMainStr + ") (C14)"
+					})
+				}
+
+				if hasOpenBrace && BytesContainsWord(code, matchKw) {
+					matchDepths.Push(braceDepth + 1)
+				}
+				if matchDepths.Len() > 0 && BytesHasBareForAfterFatArrow(code) {
+					findings.Push(Finding{
+						ruleId: "LIN004"
+						severity: .Error
+						file: relPath
+						line: lineNum
+						message: "bare for loop after => in match arm; wrap in braces { for ... } (ISSUE-071)"
+					})
+				}
+
+				if hasOpenBrace && BytesContainsWord(code, spawnKw) {
+					spawnDepths.Push(braceDepth + 1)
+				}
+				if spawnDepths.Len() > 0 && BytesContainsWord(code, returnKw) {
+					findings.Push(Finding{
+						ruleId: "LIN005"
+						severity: .Warn
+						file: relPath
+						line: lineNum
+						message: "early return inside spawn block may drop return value (C2 / ISSUE-057)"
+					})
+				}
+			}
+
+			braceDepth += CountBraceDeltaBytes(code)
+			if braceDepth < 0 {
+				braceDepth = 0
+			}
+			for matchDepths.Len() > 0 && braceDepth < matchDepths[matchDepths.Len() - 1] {
+				_ = matchDepths.Pop()
+			}
+			for spawnDepths.Len() > 0 && braceDepth < spawnDepths[spawnDepths.Len() - 1] {
+				_ = spawnDepths.Pop()
+			}
+
+			lineNum += 1
+			lineStart = i + 1
+		}
+		i += 1
+	}
+}

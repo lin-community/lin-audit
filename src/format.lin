@@ -1,0 +1,180 @@
+//! Terminal, JSON, and SARIF 2.1.0 report formatters for `lin-audit`.
+
+import std.json
+import std.strings
+
+const RESET: String = "\x1B[0m"
+const DIM: String = "\x1B[90m"
+const CYAN: String = "\x1B[38;2;14;165;233m"
+const GREEN: String = "\x1B[38;2;16;185;129m"
+const AMBER: String = "\x1B[38;2;245;158;11m"
+const ROSE: String = "\x1B[38;2;244;63;94m"
+
+fun Colorize(text: String, code: String, noColor: Bool) -> String {
+	if noColor { return text }
+	code + text + RESET
+}
+
+fun SeverityColor(sev: Severity) -> String {
+	match sev {
+		.Error => ROSE
+		.Warn => AMBER
+		.Info => CYAN
+	}
+}
+
+fun AppendRepeat(sb: StringBuilder, s: String, count: I64) {
+	var i: I64 = 0
+	for i < count {
+		sb.Append(s)
+		i += 1
+	}
+}
+
+/// Formats an `AuditReport` as a rounded-box terminal report.
+///
+/// When `noColor` is `true`, no ANSI escape sequences are emitted while preserving layout.
+pub fun FormatTerminal(report: AuditReport, noColor: Bool) -> String {
+	let errors = report.ErrorCount()
+	let warns = report.WarnCount()
+	let infos = report.InfoCount()
+	let sb = StringBuilder.WithCapacity(512 + report.findings.Len() * 128)
+
+	let barWidth: I64 = 62
+	sb.Append(Colorize("╭", DIM, noColor))
+	AppendRepeat(sb, Colorize("─", DIM, noColor), barWidth)
+	sb.Append(Colorize("╮\n", DIM, noColor))
+
+	sb.Append(Colorize("│", DIM, noColor))
+	sb.Append(" ")
+	sb.Append(Colorize("lin-audit", CYAN, noColor))
+	sb.Append("  files=")
+	sb.Append(report.filesScanned.ToString())
+	sb.Append("  ")
+	sb.Append(Colorize("errors=" + errors.ToString(), if errors > 0 { ROSE } else { GREEN }, noColor))
+	sb.Append("  ")
+	sb.Append(Colorize("warns=" + warns.ToString(), if warns > 0 { AMBER } else { DIM }, noColor))
+	sb.Append("  ")
+	sb.Append(Colorize("infos=" + infos.ToString(), DIM, noColor))
+	sb.Append("\n")
+
+	sb.Append(Colorize("╰", DIM, noColor))
+	AppendRepeat(sb, Colorize("─", DIM, noColor), barWidth)
+	sb.Append(Colorize("╯\n", DIM, noColor))
+
+	if report.findings.Len() == 0 {
+		sb.Append(Colorize("OK   ", GREEN, noColor))
+		sb.Append(" no issues found\n")
+		return sb.Build()
+	}
+
+	for f in report.findings {
+		let badge = Colorize(f.severity.Badge(), SeverityColor(f.severity), noColor)
+		let loc = if f.line > 0 { f.file + ":" + f.line.ToString() } else { f.file }
+		sb.Append(badge)
+		sb.Append(" ")
+		sb.Append(Colorize(f.ruleId, DIM, noColor))
+		sb.Append("  ")
+		sb.Append(loc)
+		sb.Append("  ")
+		sb.Append(f.message)
+		sb.Append("\n")
+	}
+
+	sb.Build()
+}
+
+fun AppendJsonStr(sb: StringBuilder, s: String) {
+	sb.Append("\"")
+	sb.Append(json.EscapeString(s))
+	sb.Append("\"")
+}
+
+/// Formats an `AuditReport` as a compact JSON object.
+pub fun FormatJson(report: AuditReport) -> String {
+	let errors = report.ErrorCount()
+	let warns = report.WarnCount()
+	let infos = report.InfoCount()
+	let sb = StringBuilder.WithCapacity(256 + report.findings.Len() * 140)
+	sb.Append("{\"filesScanned\":")
+	sb.Append(report.filesScanned.ToString())
+	sb.Append(",\"errorCount\":")
+	sb.Append(errors.ToString())
+	sb.Append(",\"warnCount\":")
+	sb.Append(warns.ToString())
+	sb.Append(",\"infoCount\":")
+	sb.Append(infos.ToString())
+	sb.Append(",\"findings\":[")
+	var i: I64 = 0
+	for i < report.findings.Len() {
+		if i > 0 {
+			sb.Append(",")
+		}
+		let f = report.findings[i]
+		sb.Append("{\"ruleId\":")
+		AppendJsonStr(sb, f.ruleId)
+		sb.Append(",\"severity\":")
+		AppendJsonStr(sb, f.severity.AsString())
+		sb.Append(",\"file\":")
+		AppendJsonStr(sb, NormalizeRelPath(f.file))
+		sb.Append(",\"line\":")
+		sb.Append(f.line.ToString())
+		sb.Append(",\"message\":")
+		AppendJsonStr(sb, f.message)
+		sb.Append("}")
+		i += 1
+	}
+	sb.Append("]}")
+	sb.Build()
+}
+
+/// Formats an `AuditReport` as a valid SARIF 2.1.0 JSON document suitable for GitHub Code Scanning.
+pub fun FormatSarif(report: AuditReport) -> String {
+	let rules = RuleCatalog()
+	let sb = StringBuilder.WithCapacity(1024 + report.findings.Len() * 260)
+	sb.Append("{\"version\":\"2.1.0\",\"$schema\":\"https://json.schemastore.org/sarif-2.1.0.json\",\"runs\":[{\"tool\":{\"driver\":{\"name\":\"lin-audit\",\"version\":\"0.1.0\",\"informationUri\":\"https://github.com/lin-community/lin-audit\",\"rules\":[")
+
+	var r: I64 = 0
+	for r < rules.Len() {
+		if r > 0 {
+			sb.Append(",")
+		}
+		let meta = rules[r]
+		sb.Append("{\"id\":")
+		AppendJsonStr(sb, meta.id)
+		sb.Append(",\"name\":")
+		AppendJsonStr(sb, meta.name)
+		sb.Append(",\"shortDescription\":{\"text\":")
+		AppendJsonStr(sb, meta.shortDescription)
+		sb.Append("},\"defaultConfiguration\":{\"level\":")
+		AppendJsonStr(sb, meta.defaultSeverity.SarifLevel())
+		sb.Append("}}")
+		r += 1
+	}
+
+	sb.Append("]}},\"results\":[")
+
+	var i: I64 = 0
+	for i < report.findings.Len() {
+		if i > 0 {
+			sb.Append(",")
+		}
+		let f = report.findings[i]
+		let lineNum: I64 = if f.line > 0 { f.line } else { 1 }
+		sb.Append("{\"ruleId\":")
+		AppendJsonStr(sb, f.ruleId)
+		sb.Append(",\"level\":")
+		AppendJsonStr(sb, f.severity.SarifLevel())
+		sb.Append(",\"message\":{\"text\":")
+		AppendJsonStr(sb, f.message)
+		sb.Append("},\"locations\":[{\"physicalLocation\":{\"artifactLocation\":{\"uri\":")
+		AppendJsonStr(sb, NormalizeRelPath(f.file))
+		sb.Append("},\"region\":{\"startLine\":")
+		sb.Append(lineNum.ToString())
+		sb.Append("}}}]}")
+		i += 1
+	}
+
+	sb.Append("]}]}")
+	sb.Build()
+}

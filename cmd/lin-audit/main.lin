@@ -1,0 +1,69 @@
+//! CLI entrypoint wrapper for `lin-audit` (kept outside library `src/` per C14).
+//!
+//! To build as a standalone binary against the published package, add:
+//! ```toml
+//! [dependencies]
+//! lin_audit = { pkg = "lin-community/lin-audit", version = ">=0.1.0" }
+//! ```
+
+import lin_audit
+import std.os
+
+fun HasNoColorEnv() -> Bool {
+	match os.LookupEnv("NO_COLOR") {
+		.Some(v) => v != ""
+		.None => false
+	}
+}
+
+pub fun Main() {
+	let args = os.Args()
+	var target = "."
+	var format = "terminal"
+	var noColor = HasNoColorEnv()
+	var allowUnsafe = false
+	var allowFfi = false
+
+	var i: I64 = 1
+	for i < args.Len() {
+		let arg = args[i]
+		if arg == "--json" {
+			format = "json"
+		} else if arg == "--sarif" {
+			format = "sarif"
+		} else if arg == "--no-color" {
+			noColor = true
+		} else if arg == "--allow-unsafe" {
+			allowUnsafe = true
+		} else if arg == "--allow-ffi" {
+			allowFfi = true
+		} else if arg == "--help" || arg == "-h" {
+			os.WriteStdout("usage: lin-audit [dir] [--json|--sarif] [--no-color] [--allow-unsafe] [--allow-ffi]\n")
+			return
+		} else {
+			target = arg
+		}
+		i += 1
+	}
+
+	let opts = lin_audit.AuditOptions{ allowUnsafe: allowUnsafe; allowFfi: allowFfi }
+	match lin_audit.AuditWorkspace(target, opts) {
+		.Err(e) => {
+			os.WriteStderr("error: " + e + "\n")
+			os.Exit(2)
+		}
+		.Ok(report) => {
+			let out = if format == "json" {
+				lin_audit.FormatJson(report)
+			} else if format == "sarif" {
+				lin_audit.FormatSarif(report)
+			} else {
+				lin_audit.FormatTerminal(report, noColor)
+			}
+			os.WriteStdout(out)
+			if !report.Passed() {
+				os.Exit(1)
+			}
+		}
+	}
+}

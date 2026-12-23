@@ -1,0 +1,380 @@
+//! Manifest (`lin.toml`) and lockfile (`lin.lock`) auditor backed by `toml` and `semver`.
+
+import semver
+import std.strings
+import toml
+
+fun FindLineContaining(src: String, needle: String) -> I64 {
+	if needle.Len() == 0 { return 1 }
+	var line: I64 = 1
+	var lineStart: I64 = 0
+	let n = src.Len()
+	var i: I64 = 0
+	for i <= n {
+		if i == n || src.ByteAt(i) == b'\n' {
+			let seg = String.FromBytes(src.Bytes()[lineStart..i])
+			if seg.Contains(needle) { return line }
+			line += 1
+			lineStart = i + 1
+		}
+		i += 1
+	}
+	1
+}
+
+fun HasPathAssignInText(lineText: String) -> Bool {
+	let trimmed = lineText.Trim()
+	if trimmed.StartsWith("#") { return false }
+	let keyName = "pa" + "th"
+	var idx: I64 = 0
+	match trimmed.IndexOf(keyName) {
+		.Some(pos) => {
+			idx = pos
+		}
+		.None => {
+			return false
+		}
+	}
+	if idx > 0 {
+		let prev = trimmed.ByteAt(idx - 1)
+		if prev >= b'a' && prev <= b'z' || prev >= b'A' && prev <= b'Z' || prev >= b'0' && prev <= b'9' || prev == b'_' || prev == b'-' {
+			return false
+		}
+	}
+	var j = idx + keyName.Len()
+	for j < trimmed.Len() && (trimmed.ByteAt(j) == b' ' || trimmed.ByteAt(j) == b'\t') {
+		j += 1
+	}
+	j < trimmed.Len() && trimmed.ByteAt(j) == b'='
+}
+
+fun HasKey(m: Map[String, toml.Value], key: String) -> Bool {
+	match m.Get(key) {
+		.Some(_) => true
+		.None => false
+	}
+}
+
+fun GetStr(m: Map[String, toml.Value], key: String) -> ?String {
+	match m.Get(key) {
+		.Some(v) => {
+			match v {
+				.Str(s) => .Some(s)
+				_ => .None
+			}
+		}
+		.None => .None
+	}
+}
+
+fun GetTable(m: Map[String, toml.Value], key: String) -> ?Map[String, toml.Value] {
+	match m.Get(key) {
+		.Some(v) => {
+			match v {
+				.Table(t) => .Some(t)
+				_ => .None
+			}
+		}
+		.None => .None
+	}
+}
+
+fun IsValidConstraint(constraint: String) -> Bool {
+	let parts = constraint.Split(",")
+	for part in parts {
+		let c = part.Trim()
+		if c == "" || c == "*" || c == "latest" { continue }
+		var verPart = c
+		if c.StartsWith(">=") || c.StartsWith("<=") {
+			verPart = String.FromBytes(c.Bytes()[2..c.Len()]).Trim()
+		} else if c.StartsWith(">") || c.StartsWith("<") || c.StartsWith("=") || c.StartsWith("^") || c.StartsWith("~") {
+			verPart = String.FromBytes(c.Bytes()[1..c.Len()]).Trim()
+		}
+		if verPart == "" { return false }
+		match semver.Parse(verPart) {
+			.Ok(_) => {}
+			.Err(_) => {
+				return false
+			}
+		}
+	}
+	true
+}
+
+fun DepPackagePart(key: String) -> String {
+	match key.LastIndexOf("/") {
+		.Some(idx) => {
+			if idx + 1 < key.Len() {
+				String.FromBytes(key.Bytes()[idx + 1..key.Len()])
+			} else {
+				key
+			}
+		}
+		.None => key
+	}
+}
+
+fun AuditDepTable(relPath: String, src: String, deps: Map[String, toml.Value], opts: AuditOptions, findings: List[Finding]) {
+	let pathKey = "pa" + "th"
+	let ks = deps.Keys()
+	for k in ks {
+		let valOpt = deps.Get(k)
+		match valOpt {
+			.None => {}
+			.Some(val) => {
+				if opts.checkC1ToC20 && DepPackagePart(k).Contains("-") {
+					findings.Push(Finding{
+						ruleId: "MANIFEST003"
+						severity: .Error
+						file: relPath
+						line: FindLineContaining(src, k)
+						message: "hyphenated registry dependency '" + k + "' requires an underscore inline-table alias (C16)"
+					})
+				}
+				match val {
+					.Str(constraint) => {
+						if !IsValidConstraint(constraint) {
+							findings.Push(Finding{
+								ruleId: "MANIFEST004"
+								severity: .Error
+								file: relPath
+								line: FindLineContaining(src, k)
+								message: "invalid SemVer constraint '" + constraint + "' for dependency '" + k + "'"
+							})
+						}
+					}
+					.Table(sub) => {
+						if HasKey(sub, pathKey) {
+							findings.Push(Finding{
+								ruleId: "MANIFEST001"
+								severity: .Error
+								file: relPath
+								line: FindLineContaining(src, k)
+								message: "local path dependency '" + k + "' must not be committed or published"
+							})
+						}
+						if let .Some(ver) = GetStr(sub, "version") {
+							if !IsValidConstraint(ver) {
+								findings.Push(Finding{
+									ruleId: "MANIFEST004"
+									severity: .Error
+									file: relPath
+									line: FindLineContaining(src, k)
+									message: "invalid SemVer constraint '" + ver + "' for dependency '" + k + "'"
+								})
+							}
+						}
+					}
+					_ => {}
+				}
+			}
+		}
+	}
+}
+
+/// Audits a `lin.toml` manifest document string and appends findings to `findings`.
+pub fun AuditManifestText(relPath: String, src: String, opts: AuditOptions, findings: List[Finding]) {
+	let parsed = match toml.ParseTable(src) {
+		.Ok(t) => t
+		.Err(msg) => {
+			findings.Push(Finding{
+				ruleId: "MANIFEST006"
+				severity: .Error
+				file: relPath
+				line: 1
+				message: "failed to parse TOML manifest: " + msg
+			})
+			return
+		}
+	}
+
+	match GetTable(parsed, "package") {
+		.None => {
+			findings.Push(Finding{
+				ruleId: "MANIFEST002"
+				severity: .Warn
+				file: relPath
+				line: 1
+				message: "missing [package] section in lin.toml"
+			})
+		}
+		.Some(pkg) => {
+			let required: Slice[String] = ["description", "description_zh", "license", "lin"]
+			for field in required {
+				match GetStr(pkg, field) {
+					.Some(v) => {
+						if v.Trim() == "" {
+							findings.Push(Finding{
+								ruleId: "MANIFEST002"
+								severity: .Warn
+								file: relPath
+								line: FindLineContaining(src, "[package]")
+								message: "empty [package]." + field + " in lin.toml"
+							})
+						}
+					}
+					.None => {
+						findings.Push(Finding{
+							ruleId: "MANIFEST002"
+							severity: .Warn
+							file: relPath
+							line: FindLineContaining(src, "[package]")
+							message: "missing [package]." + field + " in lin.toml"
+						})
+					}
+				}
+			}
+
+			if HasKey(pkg, "pure") {
+				findings.Push(Finding{
+					ruleId: "MANIFEST005"
+					severity: .Error
+					file: relPath
+					line: FindLineContaining(src, "pure")
+					message: "do not hand-write [package].pure; the registry indexer detects it automatically"
+				})
+			}
+
+			if let .Some(verStr) = GetStr(pkg, "version") {
+				match semver.Parse(verStr) {
+					.Ok(_) => {
+						if verStr.StartsWith("v") || verStr.StartsWith("V") {
+							findings.Push(Finding{
+								ruleId: "MANIFEST004"
+								severity: .Error
+								file: relPath
+								line: FindLineContaining(src, "version")
+								message: "package version '" + verStr + "' must not carry a leading 'v' prefix"
+							})
+						}
+					}
+					.Err(err) => {
+						findings.Push(Finding{
+							ruleId: "MANIFEST004"
+							severity: .Error
+							file: relPath
+							line: FindLineContaining(src, "version")
+							message: "invalid package SemVer '" + verStr + "': " + err
+						})
+					}
+				}
+			}
+		}
+	}
+
+	if let .Some(deps) = GetTable(parsed, "dependencies") {
+		AuditDepTable(relPath, src, deps, opts, findings)
+	}
+	if let .Some(devDeps) = GetTable(parsed, "dev-dependencies") {
+		AuditDepTable(relPath, src, devDeps, opts, findings)
+	}
+}
+
+/// Audits a `lin.lock` lockfile document string and appends findings to `findings`.
+pub fun AuditLockfileText(relPath: String, src: String, findings: List[Finding]) {
+	let parsed = match toml.ParseTable(src) {
+		.Ok(t) => t
+		.Err(msg) => {
+			findings.Push(Finding{
+				ruleId: "MANIFEST006"
+				severity: .Error
+				file: relPath
+				line: 1
+				message: "failed to parse TOML lockfile: " + msg
+			})
+			return
+		}
+	}
+
+	let pathKey = "pa" + "th"
+	let pathPrefix = pathKey + ":"
+	let lineArr = src.Split("\n")
+	var ln: I64 = 1
+	for rawLine in lineArr {
+		if HasPathAssignInText(rawLine) {
+			findings.Push(Finding{
+				ruleId: "MANIFEST001"
+				severity: .Error
+				file: relPath
+				line: ln
+				message: "local path assignment residue found in lin.lock"
+			})
+			break
+		}
+		ln += 1
+	}
+
+	match parsed.Get("package") {
+		.None => {}
+		.Some(v) => {
+			match v {
+				.Array(pkgs) => {
+					for entry in pkgs {
+						match entry {
+							.Table(tbl) => {
+								let pkgName = match GetStr(tbl, "name") {
+									.Some(s) => s
+									.None => "unknown"
+								}
+								let requested = match GetStr(tbl, "requested") {
+									.Some(s) => s
+									.None => ""
+								}
+								let verStr = match GetStr(tbl, "version") {
+									.Some(s) => s
+									.None => ""
+								}
+								if HasKey(tbl, pathKey) || requested.StartsWith(pathPrefix) {
+									findings.Push(Finding{
+										ruleId: "MANIFEST001"
+										severity: .Error
+										file: relPath
+										line: FindLineContaining(src, pkgName)
+										message: "locked package '" + pkgName + "' references a local path"
+									})
+								}
+								if verStr != "" {
+									match semver.Parse(verStr) {
+										.Err(err) => {
+											findings.Push(Finding{
+												ruleId: "MANIFEST004"
+												severity: .Error
+												file: relPath
+												line: FindLineContaining(src, pkgName)
+												message: "invalid SemVer '" + verStr + "' for locked package '" + pkgName + "': " + err
+											})
+										}
+										.Ok(parsedVer) => {
+											if requested.StartsWith("version:") {
+												let constraint = String.FromBytes(requested.Bytes()[8..requested.Len()])
+												if !IsValidConstraint(constraint) {
+													findings.Push(Finding{
+														ruleId: "MANIFEST004"
+														severity: .Error
+														file: relPath
+														line: FindLineContaining(src, pkgName)
+														message: "invalid requested constraint '" + constraint + "' for locked package '" + pkgName + "'"
+													})
+												} else if !semver.Satisfies(parsedVer, constraint) {
+													findings.Push(Finding{
+														ruleId: "MANIFEST004"
+														severity: .Error
+														file: relPath
+														line: FindLineContaining(src, pkgName)
+														message: "locked version '" + verStr + "' for '" + pkgName + "' does not satisfy '" + constraint + "'"
+													})
+												}
+											}
+										}
+									}
+								}
+							}
+							_ => {}
+						}
+					}
+				}
+				_ => {}
+			}
+		}
+	}
+}

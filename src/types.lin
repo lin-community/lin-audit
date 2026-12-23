@@ -1,0 +1,259 @@
+//! Public types, options, findings, and rule catalog for `lin-audit`.
+
+/// Severity level for an audit finding.
+pub enum Severity {
+	Info
+	Warn
+	Error
+}
+
+def Severity {
+	/// Returns the lowercase canonical label (`"info"`, `"warn"`, `"error"`).
+	pub fun AsString(self) -> String {
+		match self {
+			.Info => "info"
+			.Warn => "warn"
+			.Error => "error"
+		}
+	}
+
+	/// Returns the SARIF 2.1.0 level (`"note"`, `"warning"`, `"error"`).
+	pub fun SarifLevel(self) -> String {
+		match self {
+			.Info => "note"
+			.Warn => "warning"
+			.Error => "error"
+		}
+	}
+
+	/// Returns a fixed 5-character uppercase badge for aligned terminal output.
+	pub fun Badge(self) -> String {
+		match self {
+			.Info => "INFO "
+			.Warn => "WARN "
+			.Error => "ERROR"
+		}
+	}
+
+	/// Returns `true` when two severities are equal.
+	pub fun Equals(self, other: Severity) -> Bool {
+		self.AsString() == other.AsString()
+	}
+}
+
+/// A single diagnostic finding produced by `lin-audit`.
+pub struct Finding {
+	pub ruleId: String
+	pub severity: Severity
+	pub file: String
+	pub line: I64
+	pub message: String
+}
+
+/// Configuration options controlling which checks and limits apply during an audit.
+pub struct AuditOptions {
+	pub maxFileLines: I64 = 600
+	pub maxTestLines: I64 = 800
+	pub allowUnsafe: Bool = false
+	pub allowFfi: Bool = false
+	pub checkC1ToC20: Bool = true
+}
+
+/// Aggregated result of auditing a workspace directory.
+pub struct AuditReport {
+	pub filesScanned: I64
+	pub findings: List[Finding]
+}
+
+def AuditReport {
+	/// Counts findings with `Severity.Error`.
+	pub fun ErrorCount(self) -> I64 {
+		var n: I64 = 0
+		for f in self.findings {
+			match f.severity {
+				.Error => {
+					n += 1
+				}
+				_ => {}
+			}
+		}
+		n
+	}
+
+	/// Counts findings with `Severity.Warn`.
+	pub fun WarnCount(self) -> I64 {
+		var n: I64 = 0
+		for f in self.findings {
+			match f.severity {
+				.Warn => {
+					n += 1
+				}
+				_ => {}
+			}
+		}
+		n
+	}
+
+	/// Counts findings with `Severity.Info`.
+	pub fun InfoCount(self) -> I64 {
+		var n: I64 = 0
+		for f in self.findings {
+			match f.severity {
+				.Info => {
+					n += 1
+				}
+				_ => {}
+			}
+		}
+		n
+	}
+
+	/// Returns `true` when no `Error`-severity findings were reported.
+	pub fun Passed(self) -> Bool {
+		self.ErrorCount() == 0
+	}
+}
+
+/// Metadata entry for a built-in rule used in SARIF `driver.rules`.
+pub struct RuleMeta {
+	pub id: String
+	pub name: String
+	pub shortDescription: String
+	pub defaultSeverity: Severity
+}
+
+/// Returns the built-in catalog of `lin-audit` rules.
+pub fun RuleCatalog() -> List[RuleMeta] {
+	let rules: List[RuleMeta] = []
+	rules.Push(RuleMeta{
+		id: "MANIFEST001"
+		name: "LocalPathDependency"
+		shortDescription: "Local path dependency residue found in manifest or lockfile."
+		defaultSeverity: .Error
+	})
+	rules.Push(RuleMeta{
+		id: "MANIFEST002"
+		name: "MissingPackageMetadata"
+		shortDescription: "Recommended [package] metadata field is missing in lin.toml."
+		defaultSeverity: .Warn
+	})
+	rules.Push(RuleMeta{
+		id: "MANIFEST003"
+		name: "HyphenatedDepWithoutAlias"
+		shortDescription: "Hyphenated registry dependency must use an underscore inline-table alias (C16)."
+		defaultSeverity: .Error
+	})
+	rules.Push(RuleMeta{
+		id: "MANIFEST004"
+		name: "SemverConstraintMismatch"
+		shortDescription: "Invalid SemVer version or lockfile version violates declared constraint."
+		defaultSeverity: .Error
+	})
+	rules.Push(RuleMeta{
+		id: "MANIFEST005"
+		name: "ManualPureField"
+		shortDescription: "Do not hand-write the pure field in lin.toml; the indexer detects it automatically."
+		defaultSeverity: .Error
+	})
+	rules.Push(RuleMeta{
+		id: "MANIFEST006"
+		name: "MalformedManifest"
+		shortDescription: "Manifest or lockfile could not be parsed as valid TOML."
+		defaultSeverity: .Error
+	})
+	rules.Push(RuleMeta{
+		id: "HYGIENE001"
+		name: "Utf8Bom"
+		shortDescription: "UTF-8 byte order mark (BOM) detected at start of file."
+		defaultSeverity: .Error
+	})
+	rules.Push(RuleMeta{
+		id: "HYGIENE002"
+		name: "CrlfLineEnding"
+		shortDescription: "CRLF line endings detected; normalize files to LF."
+		defaultSeverity: .Warn
+	})
+	rules.Push(RuleMeta{
+		id: "HYGIENE003"
+		name: "FileTooLong"
+		shortDescription: "Source or test file exceeds the configured line count limit."
+		defaultSeverity: .Warn
+	})
+	rules.Push(RuleMeta{
+		id: "HYGIENE004"
+		name: "LocalPathOrLegacyUrlLeak"
+		shortDescription: "Hardcoded local user path or legacy repository URL detected."
+		defaultSeverity: .Error
+	})
+	rules.Push(RuleMeta{
+		id: "SAFE001"
+		name: "ForbiddenFfi"
+		shortDescription: "FFI import or attribute found in non-test source file."
+		defaultSeverity: .Error
+	})
+	rules.Push(RuleMeta{
+		id: "SAFE002"
+		name: "ForbiddenUnsafe"
+		shortDescription: "unsafe block or marker found when unsafe is disallowed."
+		defaultSeverity: .Error
+	})
+	rules.Push(RuleMeta{
+		id: "LIN001"
+		name: "DeprecatedI64ToString"
+		shortDescription: "Deprecated I64ToString call; prefer x.ToString() (C15)."
+		defaultSeverity: .Warn
+	})
+	rules.Push(RuleMeta{
+		id: "LIN002"
+		name: "TopLevelConstArray"
+		shortDescription: "Top-level const Array declaration; prefer .rodata Slice[T] (C3)."
+		defaultSeverity: .Error
+	})
+	rules.Push(RuleMeta{
+		id: "LIN003"
+		name: "PubMainInLibrarySrc"
+		shortDescription: "pub fun Main() defined inside library src/ directory (C14)."
+		defaultSeverity: .Error
+	})
+	rules.Push(RuleMeta{
+		id: "LIN004"
+		name: "BareForInMatchArm"
+		shortDescription: "Bare for loop directly after => in match arm; wrap in braces (ISSUE-071)."
+		defaultSeverity: .Error
+	})
+	rules.Push(RuleMeta{
+		id: "LIN005"
+		name: "EarlyReturnInSpawn"
+		shortDescription: "Early return inside spawn block may drop the return value (C2 / ISSUE-057)."
+		defaultSeverity: .Warn
+	})
+	rules
+}
+
+/// Normalizes path separators to `/` for cross-platform consistent finding paths.
+pub fun NormalizeRelPath(p: String) -> String {
+	let n = p.Len()
+	var hasBack = false
+	var i: I64 = 0
+	for i < n {
+		if p.ByteAt(i) == b'\\' {
+			hasBack = true
+			break
+		}
+		i += 1
+	}
+	if !hasBack { return p }
+	let sb = StringBuilder.WithCapacity(n)
+	i = 0
+	for i < n {
+		let b = p.ByteAt(i)
+		sb.AppendByte(if b == b'\\' { b'/' } else { b })
+		i += 1
+	}
+	sb.Build()
+}
+
+/// Returns `true` when `path` is considered a test source file (`*_test.lin`).
+pub fun IsTestFile(path: String) -> Bool {
+	path.EndsWith("_test.lin")
+}
