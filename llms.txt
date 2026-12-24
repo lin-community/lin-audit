@@ -42,5 +42,7 @@ Terminal, JSON, and SARIF 2.1.0 report formatters for `lin-audit`.
 - `pub fun NormalizeRelPath(p: String) -> String` — Normalizes path separators to `/` for cross-platform consistent finding paths.
 - `pub fun IsTestFile(path: String) -> Bool` — Returns `true` when `path` is considered a test source file (`*_test.lin`).
 - `pub fun IsTestOrBenchFile(path: String) -> Bool` — Returns `true` when `path` is a test or benchmark source file (`*_test.lin` or `*_bench.lin`).
-- `pub fun AuditWorkspace(rootDir: String, opts: AuditOptions) -> Result[AuditReport,String]` — Recursively audits `rootDir` according to `opts` and returns an `AuditReport`.
+- `pub enum AuditError { EmptyRootDir NotFound(String) NotADirectory(String) MaxDepthExceeded(String) Io(String) }` — Structured error returned by `AuditWorkspace`.
+- `pub fun AuditError.ToString(self) -> String` — Formats the error as a human-readable diagnostic message.
+- `pub fun AuditWorkspace(rootDir: String, opts: AuditOptions) -> Result[AuditReport,AuditError]` — Recursively audits `rootDir` according to `opts` and returns an `AuditReport`.
 

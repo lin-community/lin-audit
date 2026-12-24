@@ -204,13 +204,13 @@ fun AuditDepTable(relPath: String, src: String, deps: Map[String, toml.Value], o
 pub fun AuditManifestText(relPath: String, src: String, opts: AuditOptions, findings: List[Finding]) {
 	let parsed = match toml.ParseTable(src) {
 		.Ok(t) => t
-		.Err(msg) => {
+		.Err(err) => {
 			findings.Push(Finding{
 				ruleId: "MANIFEST006"
 				severity: .Error
 				file: relPath
 				line: 1
-				message: "failed to parse TOML manifest: " + msg
+				message: "failed to parse TOML manifest: " + err.ToString()
 			})
 			return
 		}
@@ -302,13 +302,13 @@ pub fun AuditManifestText(relPath: String, src: String, opts: AuditOptions, find
 pub fun AuditLockfileText(relPath: String, src: String, findings: List[Finding]) {
 	let parsed = match toml.ParseTable(src) {
 		.Ok(t) => t
-		.Err(msg) => {
+		.Err(err) => {
 			findings.Push(Finding{
 				ruleId: "MANIFEST006"
 				severity: .Error
 				file: relPath
 				line: 1
-				message: "failed to parse TOML lockfile: " + msg
+				message: "failed to parse TOML lockfile: " + err.ToString()
 			})
 			return
 		}

@@ -39,14 +39,12 @@ fun AuditTextLeaksOnly(relPath: String, src: String, findings: List[Finding]) {
 	}
 }
 
-fun WalkDir(absDir: String, relPrefix: String, depth: I64, opts: AuditOptions, findings: List[Finding]) -> I64 ! String {
-	if depth > MAX_WALK_DEPTH {
-		return .Err("lin-audit: max directory traversal depth exceeded at " + absDir)
-	}
+fun WalkDir(absDir: String, relPrefix: String, depth: I64, opts: AuditOptions, findings: List[Finding]) -> I64 ! AuditError {
+	if depth > MAX_WALK_DEPTH { return .Err(.MaxDepthExceeded(absDir)) }
 	let entries = match fs.ListEntries(absDir) {
 		.Ok(es) => es
 		.Err(e) => {
-			return .Err("lin-audit: cannot list directory '" + absDir + "': " + e.ToString())
+			return .Err(.Io("lin-audit: cannot list directory '" + absDir + "': " + e.ToString()))
 		}
 	}
 
@@ -58,7 +56,7 @@ fun WalkDir(absDir: String, relPrefix: String, depth: I64, opts: AuditOptions, f
 		let meta = match fs.Lstat(fullPath) {
 			.Ok(m) => m
 			.Err(e) => {
-				return .Err("lin-audit: cannot lstat '" + fullPath + "': " + e.ToString())
+				return .Err(.Io("lin-audit: cannot lstat '" + fullPath + "': " + e.ToString()))
 			}
 		}
 		if meta.isSymlink { continue }
@@ -78,7 +76,7 @@ fun WalkDir(absDir: String, relPrefix: String, depth: I64, opts: AuditOptions, f
 		let rawBytes = match fs.ReadBytes(fullPath) {
 			.Ok(b) => b
 			.Err(e) => {
-				return .Err("lin-audit: cannot read '" + fullPath + "': " + e.ToString())
+				return .Err(.Io("lin-audit: cannot read '" + fullPath + "': " + e.ToString()))
 			}
 		}
 		scanned += 1
@@ -105,14 +103,10 @@ fun WalkDir(absDir: String, relPrefix: String, depth: I64, opts: AuditOptions, f
 /// Recursively audits `rootDir` according to `opts` and returns an `AuditReport`.
 ///
 /// Symbolic links and VCS/build directories (`.git`, `.lin`, `node_modules`, `target`) are skipped.
-pub fun AuditWorkspace(rootDir: String, opts: AuditOptions) -> AuditReport ! String {
-	if rootDir.Trim() == "" { return .Err("lin-audit: rootDir must not be empty") }
-	if !fs.Exists(rootDir) {
-		return .Err("lin-audit: directory does not exist: " + rootDir)
-	}
-	if !fs.IsDir(rootDir) {
-		return .Err("lin-audit: path is not a directory: " + rootDir)
-	}
+pub fun AuditWorkspace(rootDir: String, opts: AuditOptions) -> AuditReport ! AuditError {
+	if rootDir.Trim() == "" { return .Err(.EmptyRootDir) }
+	if !fs.Exists(rootDir) { return .Err(.NotFound(rootDir)) }
+	if !fs.IsDir(rootDir) { return .Err(.NotADirectory(rootDir)) }
 
 	let findings: List[Finding] = []
 	let scanned = try WalkDir(rootDir, "", 0, opts, findings)

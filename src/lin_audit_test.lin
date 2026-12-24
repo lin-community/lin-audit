@@ -146,7 +146,7 @@ fun TestCleanWorkspaceZeroFalsePositives(t: ^testing.Test) {
 	let report = match AuditWorkspace(root, AuditOptions{}) {
 		.Ok(r) => r
 		.Err(e) => {
-			t.Fail("unexpected error: " + e)
+			t.Fail("unexpected error: " + e.ToString())
 			return
 		}
 	}
@@ -262,7 +262,7 @@ fun TestEncodingBomCrlfAndLineLimit(t: ^testing.Test) {
 	let rep = match AuditWorkspace(root, AuditOptions{}) {
 		.Ok(r) => r
 		.Err(e) => {
-			t.Fail("unexpected error: " + e)
+			t.Fail("unexpected error: " + e.ToString())
 			return
 		}
 	}
@@ -356,7 +356,7 @@ fun TestFormatTerminalJsonAndSarifStrict(t: ^testing.Test) {
 		}
 	}
 	t.Equal(driver.GetStr("name"), .Some("lin-audit"))
-	t.Equal(driver.GetStr("version"), .Some("0.3.0"))
+	t.Equal(driver.GetStr("version"), .Some("0.3.1"))
 	let rules = match driver.GetArr("rules") {
 		.Some(rs) => rs
 		.None => {
@@ -514,12 +514,30 @@ fun TestHygiene005AndApi001(t: ^testing.Test) {
 	}
 
 	// API001 negative cases (custom errors, String params, callback params, private funcs, test/bench files).
-	let apiGoodSrc = String.Join(["pub fun Bar(s: String) -> I64 ! MyError {", "\t.Ok(s.Len())", "}", "pub fun Baz(s: String) -> I64 ! StringError {", "\t.Ok(s.Len())", "}", "pub fun Qux(s: String) -> String {", "\ts", "}", "pub fun WithCb(cb: (I64) -> I64 ! String) -> Bool {", "\ttrue", "}", "pub fun BangInBody(s: String) -> I64 {", "\tif !s.IsEmpty() { return 1 }", "\t0", "}", "fun PrivateHelper(s: String) -> I64 ! String {", "\t.Ok(s.Len())", "}"], "\n")
+	let apiGoodSrc = String.Join(["pub fun Bar(s: String) -> I64 ! MyError {", "\t.Ok(s.Len())", "}", "pub fun Baz(s: String) -> I64 ! StringError {", "\t.Ok(s.Len())", "}", "pub fun Qux(s: String) -> String {", "\ts", "}", "pub fun WithCb(cb: (I64) -> I64 ! String) -> Bool {", "\ttrue", "}", "pub fun WithSignFn(signFn: (Slice[U8]) -> List[U8] ! String) -> List[U8] ! MyError {", "\t.Ok([])", "}", "pub fun BangInBody(s: String) -> I64 {", "\tif !s.IsEmpty() { return 1 }", "\t0", "}", "fun PrivateHelper(s: String) -> I64 ! String {", "\t.Ok(s.Len())", "}"], "\n")
 	let apiGood: List[Finding] = []
 	AuditLinSourceText("src/api_clean.lin", apiGoodSrc, AuditOptions{}, apiGood)
 	AuditLinSourceText("src/api_test.lin", apiBadSrc, AuditOptions{}, apiGood)
 	AuditLinSourceText("src/api_bench.lin", apiBadSrc, AuditOptions{}, apiGood)
 	t.Equal(CountRule(apiGood, "API001"), 0)
+}
+
+@Test
+fun TestApi001NarrowedToReturnTypeAfterOuterParen(t: ^testing.Test) {
+	// (a) Callback parameter containing `! String` with typed error return triggers 0 API001.
+	let cbOk: List[Finding] = []
+	AuditLinSourceText("src/cb_ok.lin", "pub fun Foo(cb: () -> I64 ! String) -> I64 ! MyError {\n\t.Ok(0)\n}\n", AuditOptions{}, cbOk)
+	t.Equal(CountRule(cbOk, "API001"), 0)
+
+	// (a2) Generic bound with `! String` and nested callback parens also trigger 0 API001.
+	let genericCbOk: List[Finding] = []
+	AuditLinSourceText("src/gen_cb_ok.lin", "pub fun FooGen[F: Fn() -> I64 ! String](cb: (Slice[U8]) -> List[U8] ! String, f: F) -> I64 ! MyError {\n\t.Ok(0)\n}\n", AuditOptions{}, genericCbOk)
+	t.Equal(CountRule(genericCbOk, "API001"), 0)
+
+	// (b) Bare `! String` in return type after outer `)` still triggers 1 API001.
+	let retBad: List[Finding] = []
+	AuditLinSourceText("src/ret_bad.lin", "pub fun Bar(x: I64) -> I64 ! String {\n\t.Ok(x)\n}\n", AuditOptions{}, retBad)
+	t.Equal(CountRule(retBad, "API001"), 1)
 }
 
 @Test
@@ -554,11 +572,13 @@ fun TestSelfAuditZeroErrors(t: ^testing.Test) {
 	let report = match AuditWorkspace(".", AuditOptions{}) {
 		.Ok(r) => r
 		.Err(e) => {
-			t.Fail("self-audit failed: " + e)
+			t.Fail("self-audit failed: " + e.ToString())
 			return
 		}
 	}
 	t.Equal(RuleCatalog().Len(), 22)
 	t.Equal(report.ErrorCount(), 0)
+	t.Equal(report.WarnCount(), 0)
+	t.Equal(report.InfoCount(), 0)
 	t.Assert(report.Passed())
 }

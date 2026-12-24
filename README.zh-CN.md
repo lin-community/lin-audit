@@ -20,7 +20,7 @@ lin install lin-community/lin-audit
 
 ```toml
 [dependencies]
-lin_audit = { pkg = "lin-community/lin-audit", version = ">=0.3.0" }
+lin_audit = { pkg = "lin-community/lin-audit", version = ">=0.3.1" }
 ```
 
 ## 快速开始
@@ -43,7 +43,7 @@ pub fun RunAudit(rootDir: String) {
 			_ = lin_audit.FormatJson(report)
 			_ = lin_audit.FormatSarif(report)
 		}
-		.Err(e) => os.WriteStderr("error: " + e + "\n")
+		.Err(e) => os.WriteStderr("error: " + e.ToString() + "\n")
 	}
 }
 ```
@@ -56,7 +56,8 @@ pub fun RunAudit(rootDir: String) {
 - `Finding`：`{ ruleId: String; severity: Severity; file: String; line: I64; message: String }`
 - `AuditOptions`：`{ maxFileLines: I64 = 600; maxTestLines: I64 = 800; allowUnsafe: Bool = false; allowFfi: Bool = false; checkC1ToC20: Bool = true }`
 - `AuditReport`：`{ filesScanned: I64; findings: List[Finding] }`（提供 `ErrorCount()`、`WarnCount()`、`InfoCount()`、`Passed()`）
-- `AuditWorkspace(rootDir: String, opts: AuditOptions) -> AuditReport ! String`
+- `AuditError`：`EmptyRootDir`、`NotFound(String)`、`NotADirectory(String)`、`MaxDepthExceeded(String)`、`Io(String)`（提供 `ToString()`）
+- `AuditWorkspace(rootDir: String, opts: AuditOptions) -> AuditReport ! AuditError`
 - `FormatTerminal(report: AuditReport, noColor: Bool) -> String`
 - `FormatJson(report: AuditReport) -> String`
 - `FormatSarif(report: AuditReport) -> String`

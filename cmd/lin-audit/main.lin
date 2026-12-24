@@ -46,7 +46,7 @@ pub fun Main() {
 	let opts = lin_audit.AuditOptions{ allowUnsafe: allowUnsafe; allowFfi: allowFfi }
 	match lin_audit.AuditWorkspace(target, opts) {
 		.Err(e) => {
-			os.WriteStderr("error: " + e + "\n")
+			os.WriteStderr("error: " + e.ToString() + "\n")
 			os.Exit(2)
 		}
 		.Ok(report) => {

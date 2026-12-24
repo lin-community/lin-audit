@@ -50,6 +50,28 @@ pub struct Finding {
 	pub message: String
 }
 
+/// Structured error returned by `AuditWorkspace`.
+pub enum AuditError {
+	EmptyRootDir
+	NotFound(String)
+	NotADirectory(String)
+	MaxDepthExceeded(String)
+	Io(String)
+}
+
+def AuditError: ToString {
+	/// Formats the error as a human-readable diagnostic message.
+	pub fun ToString(self) -> String {
+		match self {
+			.EmptyRootDir => "lin-audit: rootDir must not be empty"
+			.NotFound(p) => "lin-audit: directory does not exist: " + p
+			.NotADirectory(p) => "lin-audit: path is not a directory: " + p
+			.MaxDepthExceeded(p) => "lin-audit: max directory traversal depth exceeded at " + p
+			.Io(msg) => msg
+		}
+	}
+}
+
 /// Configuration options controlling which checks and limits apply during an audit.
 pub struct AuditOptions {
 	pub maxFileLines: I64 = 600
