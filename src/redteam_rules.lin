@@ -1,0 +1,394 @@
+//! Wave 4C red-team static rules: `SAFE003`, `HYGIENE005`, `SEC001`, and `API001`.
+
+/// Tracks the previous 3 non-empty lines for `// SAFETY:` justification proximity checks.
+struct SafetyWindow {
+	prev1: Bool
+	prev2: Bool
+	prev3: Bool
+}
+
+def SafetyWindow {
+	fun HasRecent(self) -> Bool {
+		self.prev1 || self.prev2 || self.prev3
+	}
+
+	fun PushLine(var self, hasSafety: Bool) {
+		self.prev3 = self.prev2
+		self.prev2 = self.prev1
+		self.prev1 = hasSafety
+	}
+}
+
+/// Checks whether a line contains a `// SAFETY:` comment outside string/char literals and block comments.
+@NoGC
+fun LineHasSafetyCommentBytes(rawLine: Slice[U8], startState: MaskState) -> Bool {
+	let n = rawLine.Len()
+	var inBlock = startState.inBlockComment
+	var inStr = startState.inString
+	var inChr = startState.inChar
+	var i: I64 = 0
+	for i < n {
+		let b = rawLine[i]
+		let next: U8 = if i + 1 < n { rawLine[i + 1] } else { 0u8 }
+		if inBlock {
+			if b == b'*' && next == b'/' {
+				inBlock = false
+				i += 2
+			} else {
+				i += 1
+			}
+			continue
+		}
+		if inStr {
+			if b == b'\\' && i + 1 < n {
+				i += 2
+				continue
+			}
+			if b == b'"' {
+				inStr = false
+			}
+			i += 1
+			continue
+		}
+		if inChr {
+			if b == b'\\' && i + 1 < n {
+				i += 2
+				continue
+			}
+			if b == b'\'' {
+				inChr = false
+			}
+			i += 1
+			continue
+		}
+		if b == b'/' && next == b'/' {
+			let comment = rawLine[i + 2..n]
+			return BytesContains(comment, "SAFETY:".Bytes())
+		}
+		if b == b'/' && next == b'*' {
+			inBlock = true
+			i += 2
+			continue
+		}
+		if b == b'"' {
+			inStr = true
+			i += 1
+			continue
+		}
+		if b == b'\'' {
+			inChr = true
+			i += 1
+			continue
+		}
+		i += 1
+	}
+	false
+}
+
+/// Extracts only string literal body bytes from a line (preserving `"` as boundaries), masking code and comments.
+fun ExtractStringLiteralsBytes(rawLine: Slice[U8], startState: MaskState, scratch: List[U8]) -> Slice[U8] {
+	scratch.Clear()
+	let n = rawLine.Len()
+	var inBlock = startState.inBlockComment
+	var inStr = startState.inString
+	var inChr = startState.inChar
+	var i: I64 = 0
+	for i < n {
+		let b = rawLine[i]
+		let next: U8 = if i + 1 < n { rawLine[i + 1] } else { 0u8 }
+		if inBlock {
+			if b == b'*' && next == b'/' {
+				inBlock = false
+				scratch.Push(b' ')
+				scratch.Push(b' ')
+				i += 2
+			} else {
+				scratch.Push(b' ')
+				i += 1
+			}
+			continue
+		}
+		if inStr {
+			if b == b'\\' && i + 1 < n {
+				scratch.Push(b)
+				scratch.Push(next)
+				i += 2
+				continue
+			}
+			if b == b'"' {
+				inStr = false
+				scratch.Push(b'"')
+				i += 1
+				continue
+			}
+			scratch.Push(b)
+			i += 1
+			continue
+		}
+		if inChr {
+			if b == b'\\' && i + 1 < n {
+				scratch.Push(b' ')
+				scratch.Push(b' ')
+				i += 2
+				continue
+			}
+			if b == b'\'' {
+				inChr = false
+			}
+			scratch.Push(b' ')
+			i += 1
+			continue
+		}
+		if b == b'/' && next == b'/' { break }
+		if b == b'/' && next == b'*' {
+			inBlock = true
+			scratch.Push(b' ')
+			scratch.Push(b' ')
+			i += 2
+			continue
+		}
+		if b == b'"' {
+			inStr = true
+			scratch.Push(b'"')
+			i += 1
+			continue
+		}
+		if b == b'\'' {
+			inChr = true
+			scratch.Push(b' ')
+			i += 1
+			continue
+		}
+		scratch.Push(b' ')
+		i += 1
+	}
+	scratch.AsSlice()
+}
+
+@NoGC
+fun IsAsciiDigit(b: U8) -> Bool {
+	b >= b'0' && b <= b'9'
+}
+
+@NoGC
+fun IsUpperOrDigit(b: U8) -> Bool {
+	b >= b'0' && b <= b'9' || b >= b'A' && b <= b'Z'
+}
+
+@NoGC
+fun IsSecretTokenChar(b: U8, allowHyphen: Bool) -> Bool {
+	IsIdentChar(b) || allowHyphen && b == b'-'
+}
+
+@NoGC
+fun HasPrefixedSecret(lit: Slice[U8], prefix: Slice[U8], minSuffix: I64, allowHyphen: Bool) -> Bool {
+	let n = lit.Len()
+	let p = prefix.Len()
+	var start: I64 = 0
+	for start + p + minSuffix <= n {
+		let pos = BytesIndexOf(lit, prefix, start)
+		if pos < 0 { return false }
+		let leftOk = pos == 0 || !IsIdentChar(lit[pos - 1]) && lit[pos - 1] != b'-'
+		if leftOk {
+			var count: I64 = 0
+			var j = pos + p
+			for j < n && IsSecretTokenChar(lit[j], allowHyphen) {
+				count += 1
+				j += 1
+			}
+			if count >= minSuffix { return true }
+		}
+		start = pos + 1
+	}
+	false
+}
+
+@NoGC
+fun HasAwsAccessKey(lit: Slice[U8], awsPrefix: Slice[U8]) -> Bool {
+	let n = lit.Len()
+	let p = awsPrefix.Len()
+	let keyLen = p + 16
+	var start: I64 = 0
+	for start + keyLen <= n {
+		let pos = BytesIndexOf(lit, awsPrefix, start)
+		if pos < 0 { return false }
+		let leftOk = pos == 0 || !IsIdentChar(lit[pos - 1])
+		let rightIdx = pos + keyLen
+		let rightOk = rightIdx >= n || !IsIdentChar(lit[rightIdx])
+		if leftOk && rightOk {
+			var allOk = true
+			var j = pos + p
+			for j < rightIdx {
+				if !IsUpperOrDigit(lit[j]) {
+					allOk = false
+					break
+				}
+				j += 1
+			}
+			if allOk { return true }
+		}
+		start = pos + 1
+	}
+	false
+}
+
+@NoGC
+fun HasPrivateKeyHeader(lit: Slice[U8], beginTok: Slice[U8], endTok: Slice[U8]) -> Bool {
+	let n = lit.Len()
+	var start: I64 = 0
+	for start + beginTok.Len() < n {
+		let pos = BytesIndexOf(lit, beginTok, start)
+		if pos < 0 { return false }
+		let afterBegin = pos + beginTok.Len()
+		let endPos = BytesIndexOf(lit, endTok, afterBegin)
+		if endPos >= 0 {
+			var sameLiteral = true
+			var j = afterBegin
+			for j < endPos {
+				if lit[j] == b'"' {
+					sameLiteral = false
+					break
+				}
+				j += 1
+			}
+			if sameLiteral { return true }
+		}
+		start = pos + 1
+	}
+	false
+}
+
+/// Checks if a non-test `.lin` source line's string literals contain a high-risk hardcoded secret (`SEC001`).
+@NoGC
+fun DetectSecretInLiterals(lit: Slice[U8], beginTok: Slice[U8], endTok: Slice[U8], ghpTok: Slice[U8], awsTok: Slice[U8], skLiveTok: Slice[U8], skProjTok: Slice[U8]) -> String {
+	if HasPrivateKeyHeader(lit, beginTok, endTok) {
+		return "private key header literal"
+	}
+	if HasPrefixedSecret(lit, ghpTok, 4, false) {
+		return "GitHub personal access token literal"
+	}
+	if HasAwsAccessKey(lit, awsTok) { return "AWS access key ID literal" }
+	if HasPrefixedSecret(lit, skLiveTok, 4, true) {
+		return "live API secret key literal"
+	}
+	if HasPrefixedSecret(lit, skProjTok, 4, true) {
+		return "project API secret key literal"
+	}
+	""
+}
+
+/// Returns `true` when the basename of `relPath` matches `*_part<digits>.lin` (`HYGIENE005`).
+pub fun IsPartFilename(relPath: String) -> Bool {
+	let norm = NormalizeRelPath(relPath)
+	let base = match norm.LastIndexOf("/") {
+		.Some(idx) => {
+			if idx + 1 < norm.Len() {
+				String.FromBytes(norm.Bytes()[idx + 1..norm.Len()])
+			} else {
+				norm
+			}
+		}
+		.None => norm
+	}
+	if !base.EndsWith(".lin") { return false }
+	let stem = String.FromBytes(base.Bytes()[0..base.Len() - 4])
+	let partIdx = match stem.LastIndexOf("_part") {
+		.Some(idx) => idx
+		.None => {
+			return false
+		}
+	}
+	if partIdx <= 0 { return false }
+	let suffixStart = partIdx + 5
+	if suffixStart >= stem.Len() { return false }
+	let stemBytes = stem.Bytes()
+	var i = suffixStart
+	for i < stemBytes.Len() {
+		if !IsAsciiDigit(stemBytes[i]) { return false }
+		i += 1
+	}
+	true
+}
+
+/// Returns `true` when a line declares a `pub fun` whose return segment has a bare `! String` (`API001`).
+@NoGC
+fun HasBareStringErrorReturn(code: Slice[U8]) -> Bool {
+	let t = BytesTrim(code)
+	if !BytesStartsWith(t, "pub fun ".Bytes()) { return false }
+	let n = t.Len()
+	var parenDepth: I64 = 0
+	var arrowEnd: I64 = -1
+	var i: I64 = 0
+	for i < n {
+		let b = t[i]
+		if b == b'(' {
+			parenDepth += 1
+		} else if b == b')' {
+			if parenDepth > 0 {
+				parenDepth -= 1
+			}
+		} else if parenDepth == 0 {
+			if b == b'{' { break }
+			if b == b'-' && i + 1 < n && t[i + 1] == b'>' {
+				arrowEnd = i + 2
+				break
+			}
+		}
+		i += 1
+	}
+	if arrowEnd < 0 { return false }
+
+	var retEnd = n
+	parenDepth = 0
+	i = arrowEnd
+	for i < n {
+		let b = t[i]
+		if b == b'(' {
+			parenDepth += 1
+		} else if b == b')' {
+			if parenDepth > 0 {
+				parenDepth -= 1
+			}
+		} else if parenDepth == 0 {
+			if b == b'{' {
+				retEnd = i
+				break
+			}
+			if b == b'w' && i + 5 <= n && t[i + 1] == b'h' && t[i + 2] == b'e' && t[i + 3] == b'r' && t[i + 4] == b'e' {
+				let leftOk = i == 0 || !IsIdentChar(t[i - 1])
+				let rightOk = i + 5 >= n || !IsIdentChar(t[i + 5])
+				if leftOk && rightOk {
+					retEnd = i
+					break
+				}
+			}
+		}
+		i += 1
+	}
+
+	let retSeg = t[arrowEnd..retEnd]
+	let strTok = "String".Bytes()
+	var j: I64 = 0
+	parenDepth = 0
+	for j < retSeg.Len() {
+		let b = retSeg[j]
+		if b == b'(' {
+			parenDepth += 1
+		} else if b == b')' {
+			if parenDepth > 0 {
+				parenDepth -= 1
+			}
+		} else if parenDepth == 0 && b == b'!' {
+			var k = j + 1
+			for k < retSeg.Len() && (retSeg[k] == b' ' || retSeg[k] == b'\t') {
+				k += 1
+			}
+			if k + strTok.Len() <= retSeg.Len() && BytesStartsWith(retSeg[k..retSeg.Len()], strTok) {
+				let after = k + strTok.Len()
+				if after >= retSeg.Len() || !IsIdentChar(retSeg[after]) { return true }
+			}
+		}
+		j += 1
+	}
+	false
+}

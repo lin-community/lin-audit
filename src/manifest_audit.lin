@@ -114,7 +114,19 @@ fun DepPackagePart(key: String) -> String {
 	}
 }
 
-fun AuditDepTable(relPath: String, src: String, deps: Map[String, toml.Value], opts: AuditOptions, findings: List[Finding]) {
+fun HasZeroMinorCaret(constraint: String) -> Bool {
+	let parts = constraint.Split(",")
+	for part in parts {
+		let c = part.Trim()
+		if c.StartsWith("^") {
+			let rest = String.FromBytes(c.Bytes()[1..c.Len()]).Trim()
+			if rest == "0" || rest.StartsWith("0.") { return true }
+		}
+	}
+	false
+}
+
+fun AuditDepTable(relPath: String, src: String, deps: Map[String, toml.Value], opts: AuditOptions, checkZeroMinorCaret: Bool, findings: List[Finding]) {
 	let pathKey = "pa" + "th"
 	let ks = deps.Keys()
 	for k in ks {
@@ -141,6 +153,14 @@ fun AuditDepTable(relPath: String, src: String, deps: Map[String, toml.Value], o
 								line: FindLineContaining(src, k)
 								message: "invalid SemVer constraint '" + constraint + "' for dependency '" + k + "'"
 							})
+						} else if checkZeroMinorCaret && HasZeroMinorCaret(constraint) {
+							findings.Push(Finding{
+								ruleId: "MANIFEST007"
+								severity: .Error
+								file: relPath
+								line: FindLineContaining(src, k)
+								message: "caret constraint '" + constraint + "' on 0.x dependency '" + k + "' is brittle; use >=0.x.y instead"
+							})
 						}
 					}
 					.Table(sub) => {
@@ -161,6 +181,14 @@ fun AuditDepTable(relPath: String, src: String, deps: Map[String, toml.Value], o
 									file: relPath
 									line: FindLineContaining(src, k)
 									message: "invalid SemVer constraint '" + ver + "' for dependency '" + k + "'"
+								})
+							} else if checkZeroMinorCaret && HasZeroMinorCaret(ver) {
+								findings.Push(Finding{
+									ruleId: "MANIFEST007"
+									severity: .Error
+									file: relPath
+									line: FindLineContaining(src, k)
+									message: "caret constraint '" + ver + "' on 0.x dependency '" + k + "' is brittle; use >=0.x.y instead"
 								})
 							}
 						}
@@ -263,10 +291,10 @@ pub fun AuditManifestText(relPath: String, src: String, opts: AuditOptions, find
 	}
 
 	if let .Some(deps) = GetTable(parsed, "dependencies") {
-		AuditDepTable(relPath, src, deps, opts, findings)
+		AuditDepTable(relPath, src, deps, opts, true, findings)
 	}
 	if let .Some(devDeps) = GetTable(parsed, "dev-dependencies") {
-		AuditDepTable(relPath, src, devDeps, opts, findings)
+		AuditDepTable(relPath, src, devDeps, opts, false, findings)
 	}
 }
 

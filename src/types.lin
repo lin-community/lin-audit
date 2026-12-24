@@ -162,6 +162,12 @@ pub fun RuleCatalog() -> List[RuleMeta] {
 		defaultSeverity: .Error
 	})
 	rules.Push(RuleMeta{
+		id: "MANIFEST007"
+		name: "ZeroMinorCaretConstraint"
+		shortDescription: "Do not use ^0.x caret constraints in [dependencies]; prefer >=0.x.y."
+		defaultSeverity: .Error
+	})
+	rules.Push(RuleMeta{
 		id: "HYGIENE001"
 		name: "Utf8Bom"
 		shortDescription: "UTF-8 byte order mark (BOM) detected at start of file."
@@ -186,6 +192,12 @@ pub fun RuleCatalog() -> List[RuleMeta] {
 		defaultSeverity: .Error
 	})
 	rules.Push(RuleMeta{
+		id: "HYGIENE005"
+		name: "MechanicalPartFilename"
+		shortDescription: "Source filename matches *_part<N>.lin; split into semantic filenames."
+		defaultSeverity: .Warn
+	})
+	rules.Push(RuleMeta{
 		id: "SAFE001"
 		name: "ForbiddenFfi"
 		shortDescription: "FFI import or attribute found in non-test source file."
@@ -196,6 +208,24 @@ pub fun RuleCatalog() -> List[RuleMeta] {
 		name: "ForbiddenUnsafe"
 		shortDescription: "unsafe block or marker found when unsafe is disallowed."
 		defaultSeverity: .Error
+	})
+	rules.Push(RuleMeta{
+		id: "SAFE003"
+		name: "MissingSafetyComment"
+		shortDescription: "Non-test unsafe block or expression must have a // SAFETY: comment on the same line or within the previous 3 non-empty lines."
+		defaultSeverity: .Error
+	})
+	rules.Push(RuleMeta{
+		id: "SEC001"
+		name: "HardcodedSecret"
+		shortDescription: "High-risk hardcoded secret literal detected in non-test source."
+		defaultSeverity: .Error
+	})
+	rules.Push(RuleMeta{
+		id: "API001"
+		name: "BareStringErrorReturn"
+		shortDescription: "Public function returns bare ! String; prefer a typed error enum."
+		defaultSeverity: .Warn
 	})
 	rules.Push(RuleMeta{
 		id: "LIN001"
@@ -256,4 +286,9 @@ pub fun NormalizeRelPath(p: String) -> String {
 /// Returns `true` when `path` is considered a test source file (`*_test.lin`).
 pub fun IsTestFile(path: String) -> Bool {
 	path.EndsWith("_test.lin")
+}
+
+/// Returns `true` when `path` is a test or benchmark source file (`*_test.lin` or `*_bench.lin`).
+pub fun IsTestOrBenchFile(path: String) -> Bool {
+	path.EndsWith("_test.lin") || path.EndsWith("_bench.lin")
 }

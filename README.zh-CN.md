@@ -20,7 +20,7 @@ lin install lin-community/lin-audit
 
 ```toml
 [dependencies]
-lin_audit = { pkg = "lin-community/lin-audit", version = ">=0.2.0" }
+lin_audit = { pkg = "lin-community/lin-audit", version = ">=0.3.0" }
 ```
 
 ## 快速开始
@@ -63,7 +63,7 @@ pub fun RunAudit(rootDir: String) {
 - `RuleCatalog() -> List[RuleMeta]`
 - `AuditManifestText` / `AuditLockfileText` / `AuditFileEncoding` / `AuditLinSourceText` / `CheckUtf8BomCrlf`
 
-## 内置规则（17 条）
+## 内置规则（22 条）
 
 | 规则编号 | 级别 | 说明 |
 | :--- | :---: | :--- |
@@ -73,12 +73,17 @@ pub fun RunAudit(rootDir: String) {
 | `MANIFEST004` | `Error` | 非法 SemVer 版本号、版本号带 `v` 前缀或 `lin.lock` 版本不满足约束。 |
 | `MANIFEST005` | `Error` | 在 `lin.toml` 手写 `pure` 字段（应由索引器自动识别）。 |
 | `MANIFEST006` | `Error` | `lin.toml` 或 `lin.lock` TOML 语法错误。 |
+| `MANIFEST007` | `Error` | `[dependencies]` 出现 `^0.x` 约束（覆盖直接字符串与 inline-table），建议改为 `>=0.x.y`。 |
 | `HYGIENE001` | `Error` | 文件开头存在 UTF-8 BOM（`EF BB BF`）。 |
 | `HYGIENE002` | `Warn` | 检测到 CRLF（`\r\n`）行尾。 |
 | `HYGIENE003` | `Warn` | 源码行数超过限制（默认非测试 `600` 行 / 测试 `800` 行）。 |
 | `HYGIENE004` | `Error` | 存在本机用户绝对路径前缀或旧仓库地址泄漏。 |
+| `HYGIENE005` | `Warn` | 文件名匹配 `*_part<N>.lin`，建议拆分为语义化文件名。 |
 | `SAFE001` | `Error` | 非测试源码出现 `std.ffi` / `core.ffi` / `@Extern` / `@Link`。 |
 | `SAFE002` | `Error` | 在 `allowUnsafe = false` 时出现 `unsafe`。 |
+| `SAFE003` | `Error` | 非测试 `unsafe` 块或语句在同行或前 3 行非空行缺少 `// SAFETY:`（即使 `allowUnsafe = true` 仍强制报错）。 |
+| `SEC001` | `Error` | 非测试源码存在高危硬编码密钥字面量（私钥头、`ghp_`、`AKIA[0-9A-Z]{16}`、`sk-live-`、`sk-proj-`）；跳过测试、基准与注释。 |
+| `API001` | `Warn` | 非测试 `pub fun` 返回类型含裸 `! String`，建议使用具名错误枚举。 |
 | `LIN001` | `Warn` | 调用即将废弃的 `I64ToString`，建议改为 `x.ToString()`（C15）。 |
 | `LIN002` | `Error` | 顶层 `const Array` 声明，建议改为 `.rodata Slice[T]`（C3）。 |
 | `LIN003` | `Error` | 库目录 `src/` 内定义了 `pub fun Main()`（C14）。 |
@@ -87,14 +92,14 @@ pub fun RunAudit(rootDir: String) {
 
 ## 性能基线（Performance Baselines）
 
-实测环境：`aarch64-macos` / `lin 0.20.2`（`lin bench . --samples 5 --time 200ms`）：
+实测环境：`aarch64-macos` / `lin 0.21.0`（`lin bench . --samples 5 --time 200ms`）：
 
 | 基准项 | 中位数（Median） | 吞吐（Throughput） | B/op | allocs/op |
 | :--- | :---: | :---: | :---: | :---: |
-| `BenchScanSingleFile20KB` | `4.8 ms` | `4.1 MB/s` | `1 B` | `0` |
-| `BenchAuditLockfile50Pkgs` | `4.7 ms` | `2.6 MB/s` | `183.4 KB` | `2168` |
-| `BenchFormatSarif100` | `755.2 us` | `-` | `40.9 KB` | `307` |
-| `BenchCheckUtf8BomCrlf` | `262.3 us` | `74.8 MB/s` | `0 B` | `0` |
+| `BenchScanSingleFile20KB` | `1.2 ms` | `16.4 MB/s` | `1.0 KB` | `44` |
+| `BenchAuditLockfile50Pkgs` | `1.3 ms` | `9.2 MB/s` | `182.0 KB` | `2146` |
+| `BenchFormatSarif100` | `224.3 us` | `-` | `45.6 KB` | `407` |
+| `BenchCheckUtf8BomCrlf` | `22.5 us` | `871.4 MB/s` | `0 B` | `0` |
 
 ## 已知限制（Known Limitations）
 

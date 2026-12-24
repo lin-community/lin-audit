@@ -356,7 +356,7 @@ fun TestFormatTerminalJsonAndSarifStrict(t: ^testing.Test) {
 		}
 	}
 	t.Equal(driver.GetStr("name"), .Some("lin-audit"))
-	t.Equal(driver.GetStr("version"), .Some("0.2.0"))
+	t.Equal(driver.GetStr("version"), .Some("0.3.0"))
 	let rules = match driver.GetArr("rules") {
 		.Some(rs) => rs
 		.None => {
@@ -364,7 +364,8 @@ fun TestFormatTerminalJsonAndSarifStrict(t: ^testing.Test) {
 			return
 		}
 	}
-	t.Equal(rules.Len(), RuleCatalog().Len())
+	t.Equal(RuleCatalog().Len(), 22)
+	t.Equal(rules.Len(), 22)
 
 	let results = match run0.GetArr("results") {
 		.Some(rs) => rs
@@ -397,4 +398,167 @@ fun TestAuditWorkspaceErrorCases(t: ^testing.Test) {
 		.Ok(_) => t.Fail("expected error when rootDir is a file")
 		.Err(_) => {}
 	}
+}
+
+@Test
+fun TestSafe003SafetyCommentEnforcement(t: ^testing.Test) {
+	let uw = "un" + "safe"
+	let allowOpts = AuditOptions{ allowUnsafe: true }
+
+	// Missing // SAFETY: must fail as Error even with allowUnsafe=true (block & single-line expr).
+	let badBlock = "pub fun A() -> I64 {\n\t" + uw + " { 1 }\n}\n"
+	let badBlockFindings: List[Finding] = []
+	AuditLinSourceText("src/a.lin", badBlock, allowOpts, badBlockFindings)
+	t.Equal(CountRule(badBlockFindings, "SAFE003"), 1)
+	t.Assert(!HasRule(badBlockFindings, "SAFE002"))
+	for f in badBlockFindings {
+		if f.ruleId == "SAFE003" {
+			t.Assert(f.severity.Equals(.Error))
+		}
+	}
+
+	let badExpr = "pub fun B(x: I64) -> I64 {\n\tlet y = " + uw + " x\n\ty\n}\n"
+	let badExprFindings: List[Finding] = []
+	AuditLinSourceText("src/b.lin", badExpr, allowOpts, badExprFindings)
+	t.Equal(CountRule(badExprFindings, "SAFE003"), 1)
+
+	// Same-line trailing // SAFETY: and within previous 3 non-empty lines (ignoring blank lines) pass.
+	let goodSrc = String.Join(["pub fun Good() -> I64 {", "\tlet a = " + uw + " { 1 } // SAFETY: trivial literal", "\t// SAFETY: justified immediately above", "\tlet b = " + uw + " { 2 }", "\t// SAFETY: justified 3 non-empty lines above", "\tlet p1 = 1", "", "\tlet p2 = 2", "\tlet c = " + uw + " { p1 + p2 }", "\ta + b + c", "}"], "\n")
+	let goodFindings: List[Finding] = []
+	AuditLinSourceText("src/good.lin", goodSrc, allowOpts, goodFindings)
+	t.Equal(CountRule(goodFindings, "SAFE003"), 0)
+
+	// 4th non-empty line away must fail.
+	let tooFar = String.Join(["pub fun Far() -> I64 {", "\t// SAFETY: too far above", "\tlet p1 = 1", "\tlet p2 = 2", "\tlet p3 = 3", "\t" + uw + " { p1 + p2 + p3 }", "}"], "\n")
+	let tooFarFindings: List[Finding] = []
+	AuditLinSourceText("src/far.lin", tooFar, allowOpts, tooFarFindings)
+	t.Equal(CountRule(tooFarFindings, "SAFE003"), 1)
+
+	// String literal containing "// SAFETY:" must NOT satisfy SAFE003.
+	let fakeComment = "pub fun Fake() -> I64 {\n\tlet s = \"// SAFETY: fake\"\n\tlet _ = s\n\t" + uw + " { 1 }\n}\n"
+	let fakeFindings: List[Finding] = []
+	AuditLinSourceText("src/fake.lin", fakeComment, allowOpts, fakeFindings)
+	t.Equal(CountRule(fakeFindings, "SAFE003"), 1)
+
+	// Test files, bench files, comments, and strings must not trigger SAFE003.
+	let testFindings: List[Finding] = []
+	AuditLinSourceText("src/a_test.lin", badBlock, allowOpts, testFindings)
+	AuditLinSourceText("src/a_bench.lin", badBlock, allowOpts, testFindings)
+	let commentOnly = "// " + uw + " { 1 }\nlet s = \"" + uw + " { 2 }\"\n"
+	AuditLinSourceText("src/clean.lin", commentOnly, allowOpts, testFindings)
+	t.Equal(CountRule(testFindings, "SAFE003"), 0)
+}
+
+@Test
+fun TestManifest007ZeroMinorCaret(t: ^testing.Test) {
+	let manifest = """
+		[package]
+		name = "caret-check"
+		version = "0.1.0"
+		lin = ">=0.21.0"
+		description = "Test manifest."
+		description_zh = "测试清单。"
+		license = "Apache-2.0"
+
+		[dependencies]
+		direct_bad = "^0.2.1"
+		inline_bad = { version = "^0.2.1", alias = "x" }
+		patch_bad = { pkg = "lin-community/foo", version = "^0.0.3" }
+		ok_ge = ">=0.2.1"
+		ok_major = "^1.0.0"
+
+		[dev-dependencies]
+		dev_ignored = "^0.2.1"
+		"""
+	let findings: List[Finding] = []
+	AuditManifestText("lin.toml", manifest, AuditOptions{}, findings)
+	t.Equal(CountRule(findings, "MANIFEST007"), 3)
+	for f in findings {
+		if f.ruleId == "MANIFEST007" {
+			t.Assert(f.severity.Equals(.Error))
+		}
+	}
+}
+
+@Test
+fun TestHygiene005AndApi001(t: ^testing.Test) {
+	// HYGIENE005 positive cases.
+	let partBad: List[Finding] = []
+	AuditLinSourceText("src/foo_part1.lin", "pub fun Ok() -> I64 { 1 }\n", AuditOptions{}, partBad)
+	AuditLinSourceText("src/sub/parser_part12.lin", "pub fun Ok() -> I64 { 1 }\n", AuditOptions{}, partBad)
+	t.Equal(CountRule(partBad, "HYGIENE005"), 2)
+	for f in partBad {
+		if f.ruleId == "HYGIENE005" {
+			t.Assert(f.severity.Equals(.Warn))
+		}
+	}
+
+	// HYGIENE005 negative cases.
+	let partGood: List[Finding] = []
+	AuditLinSourceText("src/part1.lin", "pub fun Ok() -> I64 { 1 }\n", AuditOptions{}, partGood)
+	AuditLinSourceText("src/foo_part.lin", "pub fun Ok() -> I64 { 1 }\n", AuditOptions{}, partGood)
+	AuditLinSourceText("src/foo_part_a.lin", "pub fun Ok() -> I64 { 1 }\n", AuditOptions{}, partGood)
+	AuditLinSourceText("src/foo_part1_extra.lin", "pub fun Ok() -> I64 { 1 }\n", AuditOptions{}, partGood)
+	AuditLinSourceText("src/partition.lin", "pub fun Ok() -> I64 { 1 }\n", AuditOptions{}, partGood)
+	t.Equal(CountRule(partGood, "HYGIENE005"), 0)
+
+	// API001 positive cases.
+	let apiBadSrc = String.Join(["pub fun Foo(s: String) -> I64 ! String {", "\t.Ok(s.Len())", "}", "pub fun Generic[T](s: String) -> T ! String where T: Clone {", "\tpanic(\"todo\")", "}", "pub fun TupleRet(s: String) -> (I64, String) ! String {", "\t.Ok((s.Len(), s))", "}"], "\n")
+	let apiBad: List[Finding] = []
+	AuditLinSourceText("src/api.lin", apiBadSrc, AuditOptions{}, apiBad)
+	t.Equal(CountRule(apiBad, "API001"), 3)
+	for f in apiBad {
+		if f.ruleId == "API001" {
+			t.Assert(f.severity.Equals(.Warn))
+		}
+	}
+
+	// API001 negative cases (custom errors, String params, callback params, private funcs, test/bench files).
+	let apiGoodSrc = String.Join(["pub fun Bar(s: String) -> I64 ! MyError {", "\t.Ok(s.Len())", "}", "pub fun Baz(s: String) -> I64 ! StringError {", "\t.Ok(s.Len())", "}", "pub fun Qux(s: String) -> String {", "\ts", "}", "pub fun WithCb(cb: (I64) -> I64 ! String) -> Bool {", "\ttrue", "}", "pub fun BangInBody(s: String) -> I64 {", "\tif !s.IsEmpty() { return 1 }", "\t0", "}", "fun PrivateHelper(s: String) -> I64 ! String {", "\t.Ok(s.Len())", "}"], "\n")
+	let apiGood: List[Finding] = []
+	AuditLinSourceText("src/api_clean.lin", apiGoodSrc, AuditOptions{}, apiGood)
+	AuditLinSourceText("src/api_test.lin", apiBadSrc, AuditOptions{}, apiGood)
+	AuditLinSourceText("src/api_bench.lin", apiBadSrc, AuditOptions{}, apiGood)
+	t.Equal(CountRule(apiGood, "API001"), 0)
+}
+
+@Test
+fun TestSec001HardcodedSecrets(t: ^testing.Test) {
+	let pem = "-----" + "BEGIN RSA " + "PRIVATE KEY-----"
+	let ghp = "gh" + "p_1234567890abcdef"
+	let aws = "AK" + "IAIOSFODNN7EXAMPLE"
+	let skLive = "sk-" + "live-1234567890"
+	let skProj = "sk-" + "proj-abcdef1234"
+
+	let badSrc = String.Join(["let k1 = \"" + pem + "\"", "let k2 = \"" + ghp + "\"", "let k3 = \"" + aws + "\"", "let k4 = \"" + skLive + "\"", "let k5 = \"" + skProj + "\"", "let multi = \"\"\"", "\t" + pem, "\t\"\"\""], "\n")
+	let badFindings: List[Finding] = []
+	AuditLinSourceText("src/secrets.lin", badSrc, AuditOptions{}, badFindings)
+	t.Equal(CountRule(badFindings, "SEC001"), 6)
+	for f in badFindings {
+		if f.ruleId == "SEC001" {
+			t.Assert(f.severity.Equals(.Error))
+		}
+	}
+
+	// Skip test/bench files, comments, doc comments, prefix validators, identifiers, and non-matching tokens.
+	let goodSrc = String.Join(["/// Example doc: " + ghp + " " + aws, "// " + pem, "/* " + skLive + " " + skProj + " */", "let " + "gh" + "p_prefix = \"" + "gh" + "p_\"", "let livePrefix = \"" + "sk-" + "live-\"", "let projPrefix = \"" + "sk-" + "proj-\"", "let shortAws = \"" + "AK" + "IATOOSHORT\"", "let lowerAws = \"" + "AK" + "IAiosfodnn7example\"", "let concatPem = \"-----" + "BEGIN \" + \"RSA " + "PRIVATE KEY-----\""], "\n")
+	let goodFindings: List[Finding] = []
+	AuditLinSourceText("src/clean_sec.lin", goodSrc, AuditOptions{}, goodFindings)
+	AuditLinSourceText("src/sec_test.lin", badSrc, AuditOptions{}, goodFindings)
+	AuditLinSourceText("src/sec_bench.lin", badSrc, AuditOptions{}, goodFindings)
+	t.Equal(CountRule(goodFindings, "SEC001"), 0)
+}
+
+@Test
+fun TestSelfAuditZeroErrors(t: ^testing.Test) {
+	let report = match AuditWorkspace(".", AuditOptions{}) {
+		.Ok(r) => r
+		.Err(e) => {
+			t.Fail("self-audit failed: " + e)
+			return
+		}
+	}
+	t.Equal(RuleCatalog().Len(), 22)
+	t.Equal(report.ErrorCount(), 0)
+	t.Assert(report.Passed())
 }

@@ -20,7 +20,7 @@ Add `lin-audit` to your `lin.toml` (using an underscore alias per C16):
 
 ```toml
 [dependencies]
-lin_audit = { pkg = "lin-community/lin-audit", version = ">=0.2.0" }
+lin_audit = { pkg = "lin-community/lin-audit", version = ">=0.3.0" }
 ```
 
 ## Quick Start
@@ -68,7 +68,7 @@ A CLI entrypoint is provided at [`cmd/lin-audit/main.lin`](cmd/lin-audit/main.li
 - `AuditLinSourceText(relPath, src, opts, findings)`
 - `CheckUtf8BomCrlf(data: Slice[U8]) -> EncodingCheckResult`
 
-## Rules (17 Built-in)
+## Rules (22 Built-in)
 
 | Rule ID | Severity | Description |
 | :--- | :---: | :--- |
@@ -78,12 +78,17 @@ A CLI entrypoint is provided at [`cmd/lin-audit/main.lin`](cmd/lin-audit/main.li
 | `MANIFEST004` | `Error` | Invalid SemVer version, leading `v` prefix, or lockfile constraint mismatch (`semver`). |
 | `MANIFEST005` | `Error` | Hand-written `[package].pure` field (auto-detected by registry indexer). |
 | `MANIFEST006` | `Error` | Malformed TOML in `lin.toml` or `lin.lock` (`toml`). |
+| `MANIFEST007` | `Error` | `^0.x` caret constraint in `[dependencies]` (direct string or inline-table); prefer `>=0.x.y`. |
 | `HYGIENE001` | `Error` | UTF-8 BOM (`EF BB BF`) at start of file. |
 | `HYGIENE002` | `Warn` | CRLF (`\r\n`) line endings detected. |
 | `HYGIENE003` | `Warn` | Source file exceeds line limit (default `600` non-test / `800` test). |
 | `HYGIENE004` | `Error` | Hardcoded local user path prefix or legacy repository URL leak. |
+| `HYGIENE005` | `Warn` | Mechanical `*_part<N>.lin` filename; split into semantic filenames. |
 | `SAFE001` | `Error` | FFI import/attribute (`std.ffi`, `core.ffi`, `@Extern`, `@Link`) in non-test source. |
 | `SAFE002` | `Error` | `unsafe` keyword in source when `allowUnsafe` is `false`. |
+| `SAFE003` | `Error` | Non-test `unsafe` block or expression missing `// SAFETY:` on same line or previous 3 non-empty lines (always enforced even when `allowUnsafe` is `true`). |
+| `SEC001` | `Error` | High-risk hardcoded secret literal (private key header, `ghp_`, `AKIA[0-9A-Z]{16}`, `sk-live-`, `sk-proj-`) in non-test source; skips tests, benches, and comments. |
+| `API001` | `Warn` | Non-test `pub fun` return type contains bare `! String`; prefer a typed error enum. |
 | `LIN001` | `Warn` | Deprecated `I64ToString` call; prefer `x.ToString()` (C15). |
 | `LIN002` | `Error` | Top-level `const` `Array` declaration; prefer `.rodata` `Slice[T]` (C3). |
 | `LIN003` | `Error` | `pub fun Main()` defined in library `src/` (C14). |
@@ -92,14 +97,14 @@ A CLI entrypoint is provided at [`cmd/lin-audit/main.lin`](cmd/lin-audit/main.li
 
 ## Performance Baselines
 
-Measured on `aarch64-macos` with `lin 0.20.2` (`lin bench . --samples 5 --time 200ms`):
+Measured on `aarch64-macos` with `lin 0.21.0` (`lin bench . --samples 5 --time 200ms`):
 
 | Benchmark | Median | Throughput | B/op | allocs/op |
 | :--- | :---: | :---: | :---: | :---: |
-| `BenchScanSingleFile20KB` | `4.8 ms` | `4.1 MB/s` | `1 B` | `0` |
-| `BenchAuditLockfile50Pkgs` | `4.7 ms` | `2.6 MB/s` | `183.4 KB` | `2168` |
-| `BenchFormatSarif100` | `755.2 us` | `-` | `40.9 KB` | `307` |
-| `BenchCheckUtf8BomCrlf` | `262.3 us` | `74.8 MB/s` | `0 B` | `0` |
+| `BenchScanSingleFile20KB` | `1.2 ms` | `16.4 MB/s` | `1.0 KB` | `44` |
+| `BenchAuditLockfile50Pkgs` | `1.3 ms` | `9.2 MB/s` | `182.0 KB` | `2146` |
+| `BenchFormatSarif100` | `224.3 us` | `-` | `45.6 KB` | `407` |
+| `BenchCheckUtf8BomCrlf` | `22.5 us` | `871.4 MB/s` | `0 B` | `0` |
 
 ## Known Limitations
 

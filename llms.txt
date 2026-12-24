@@ -20,6 +20,7 @@ Terminal, JSON, and SARIF 2.1.0 report formatters for `lin-audit`.
 - `pub fun FormatSarif(report: AuditReport) -> String` — Formats an `AuditReport` as a valid SARIF 2.1.0 JSON document suitable for GitHub Code Scanning.
 - `pub fun AuditManifestText(relPath: String, src: String, opts: AuditOptions, findings: List[Finding])` — Audits a `lin.toml` manifest document string and appends findings to `findings`.
 - `pub fun AuditLockfileText(relPath: String, src: String, findings: List[Finding])` — Audits a `lin.lock` lockfile document string and appends findings to `findings`.
+- `pub fun IsPartFilename(relPath: String) -> Bool` — Returns `true` when the basename of `relPath` matches `*_part<digits>.lin` (`HYGIENE005`).
 - `pub struct EncodingCheckResult { pub hasBom: Bool pub crlfLine: I64 pub lineCount: I64 }` — Summary of UTF-8 BOM and CRLF line-ending inspection for a raw file buffer.
 - `pub fun CheckUtf8BomCrlf(data: Slice[U8]) -> EncodingCheckResult` — Inspects raw bytes for a UTF-8 BOM, first CRLF line number (0 if none), and total line count.
 - `pub fun AuditFileEncoding(relPath: String, rawBytes: Slice[U8], isLinFile: Bool, opts: AuditOptions, findings: List[Finding]) -> EncodingCheckResult` — Checks encoding hygiene (`HYGIENE001`, `HYGIENE002`, `HYGIENE003`) for any text file.
@@ -40,5 +41,6 @@ Terminal, JSON, and SARIF 2.1.0 report formatters for `lin-audit`.
 - `pub fun RuleCatalog() -> List[RuleMeta]` — Returns the built-in catalog of `lin-audit` rules.
 - `pub fun NormalizeRelPath(p: String) -> String` — Normalizes path separators to `/` for cross-platform consistent finding paths.
 - `pub fun IsTestFile(path: String) -> Bool` — Returns `true` when `path` is considered a test source file (`*_test.lin`).
+- `pub fun IsTestOrBenchFile(path: String) -> Bool` — Returns `true` when `path` is a test or benchmark source file (`*_test.lin` or `*_bench.lin`).
 - `pub fun AuditWorkspace(rootDir: String, opts: AuditOptions) -> Result[AuditReport,String]` — Recursively audits `rootDir` according to `opts` and returns an `AuditReport`.
 

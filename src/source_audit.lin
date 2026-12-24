@@ -337,7 +337,17 @@ pub fun AuditFileEncoding(relPath: String, rawBytes: Slice[U8], isLinFile: Bool,
 /// Audits a `.lin` source file's text contents for hygiene, safety, and C1-C20 rules.
 pub fun AuditLinSourceText(relPath: String, src: String, opts: AuditOptions, findings: List[Finding]) {
 	let isTest = IsTestFile(relPath)
+	let isTestOrBench = IsTestOrBenchFile(relPath)
 	let inLibSrc = IsInLibrarySrc(relPath)
+	if IsPartFilename(relPath) {
+		findings.Push(Finding{
+			ruleId: "HYGIENE005"
+			severity: .Warn
+			file: relPath
+			line: 1
+			message: "mechanical *_partN.lin filename detected; split into semantic filenames"
+		})
+	}
 	let macPrefixStr = "/Use" + "rs/"
 	let linuxPrefixStr = "/ho" + "me/"
 	let legacyRepoStr = "mogu" + "d/lin"
@@ -350,6 +360,12 @@ pub fun AuditLinSourceText(relPath: String, src: String, opts: AuditOptions, fin
 	let pubMainStr = "pub fun " + "Main("
 	let arrTokStr = ": Arr" + "ay["
 	let eqArrTokStr = ":Arr" + "ay["
+	let beginKeyStr = "-----" + "BEGIN "
+	let endKeyStr = "PRIVATE " + "KEY-----"
+	let ghpTokStr = "gh" + "p_"
+	let awsTokStr = "AK" + "IA"
+	let skLiveTokStr = "sk-" + "live-"
+	let skProjTokStr = "sk-" + "proj-"
 
 	let macPrefix = macPrefixStr.Bytes()
 	let linuxPrefix = linuxPrefixStr.Bytes()
@@ -363,12 +379,20 @@ pub fun AuditLinSourceText(relPath: String, src: String, opts: AuditOptions, fin
 	let pubMain = pubMainStr.Bytes()
 	let arrTok = arrTokStr.Bytes()
 	let eqArrTok = eqArrTokStr.Bytes()
+	let beginKeyTok = beginKeyStr.Bytes()
+	let endKeyTok = endKeyStr.Bytes()
+	let ghpTok = ghpTokStr.Bytes()
+	let awsTok = awsTokStr.Bytes()
+	let skLiveTok = skLiveTokStr.Bytes()
+	let skProjTok = skProjTokStr.Bytes()
 	let matchKw = "match".Bytes()
 	let spawnKw = "spawn".Bytes()
 	let returnKw = "return".Bytes()
 
 	var mask = MaskState{ inBlockComment: false; inString: false; inChar: false }
 	let scratch: List[U8] = []
+	let litScratch: List[U8] = []
+	var safetyWin = SafetyWindow{ prev1: false; prev2: false; prev3: false }
 	var braceDepth: I64 = 0
 	let matchDepths: List[I64] = []
 	let spawnDepths: List[I64] = []
@@ -387,6 +411,22 @@ pub fun AuditLinSourceText(relPath: String, src: String, opts: AuditOptions, fin
 			let rawLine = srcBytes[lineStart..lineEnd]
 			CheckLineLeaksBytes(relPath, rawLine, lineNum, macPrefix, linuxPrefix, legacyRepo, findings)
 
+			let lineStartMask = mask
+			let lineHasSafety = if !isTestOrBench { LineHasSafetyCommentBytes(rawLine, lineStartMask) } else { false }
+			if !isTestOrBench {
+				let litBytes = ExtractStringLiteralsBytes(rawLine, lineStartMask, litScratch)
+				let secretKind = DetectSecretInLiterals(litBytes, beginKeyTok, endKeyTok, ghpTok, awsTok, skLiveTok, skProjTok)
+				if secretKind != "" {
+					findings.Push(Finding{
+						ruleId: "SEC001"
+						severity: .Error
+						file: relPath
+						line: lineNum
+						message: "hardcoded " + secretKind + " detected in non-test source"
+					})
+				}
+			}
+
 			let code = StripCommentsAndStringsBytes(rawLine, var mask, scratch)
 			let hasOpenBrace = BytesContainsByte(code, b'{')
 
@@ -402,13 +442,34 @@ pub fun AuditLinSourceText(relPath: String, src: String, opts: AuditOptions, fin
 				}
 			}
 
-			if !opts.allowUnsafe && BytesContainsWord(code, unsafeKw) {
+			let hasUnsafeWord = BytesContainsWord(code, unsafeKw)
+			if !opts.allowUnsafe && hasUnsafeWord {
 				findings.Push(Finding{
 					ruleId: "SAFE002"
 					severity: .Error
 					file: relPath
 					line: lineNum
 					message: "unsafe block or keyword found while allowUnsafe is false"
+				})
+			}
+
+			if !isTestOrBench && hasUnsafeWord && !lineHasSafety && !safetyWin.HasRecent() {
+				findings.Push(Finding{
+					ruleId: "SAFE003"
+					severity: .Error
+					file: relPath
+					line: lineNum
+					message: "unsafe block or expression requires a // SAFETY: comment on the same line or within the previous 3 non-empty lines"
+				})
+			}
+
+			if !isTestOrBench && HasBareStringErrorReturn(code) {
+				findings.Push(Finding{
+					ruleId: "API001"
+					severity: .Warn
+					file: relPath
+					line: lineNum
+					message: "pub fun returns bare ! String; prefer a typed error enum"
 				})
 			}
 
@@ -479,6 +540,10 @@ pub fun AuditLinSourceText(relPath: String, src: String, opts: AuditOptions, fin
 			}
 			for spawnDepths.Len() > 0 && braceDepth < spawnDepths[spawnDepths.Len() - 1] {
 				_ = spawnDepths.Pop()
+			}
+
+			if !isTestOrBench && BytesTrim(rawLine).Len() > 0 {
+				safetyWin.PushLine(lineHasSafety)
 			}
 
 			lineNum += 1
