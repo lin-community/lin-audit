@@ -247,10 +247,25 @@ fun TestEncodingBomCrlfAndLineLimit(t: ^testing.Test) {
 	let threeLines = "1\n2\n3\n"
 	_ = AuditFileEncoding("src/big.lin", threeLines.Bytes(), true, AuditOptions{ maxFileLines: 2 }, overLimit)
 	t.Assert(HasRule(overLimit, "HYGIENE003"))
+	for f in overLimit {
+		if f.ruleId == "HYGIENE003" {
+			t.Assert(f.severity.Equals(.Warn))
+		}
+	}
 
 	let testOk: List[Finding] = []
 	_ = AuditFileEncoding("src/big_test.lin", threeLines.Bytes(), true, AuditOptions{ maxFileLines: 2; maxTestLines: 3 }, testOk)
 	t.Assert(!HasRule(testOk, "HYGIENE003"))
+
+	t.Equal(AuditOptions{}.maxTestLines, 1200)
+	let testOver: List[Finding] = []
+	_ = AuditFileEncoding("src/big_test.lin", threeLines.Bytes(), true, AuditOptions{ maxFileLines: 2; maxTestLines: 2 }, testOver)
+	t.Equal(CountRule(testOver, "HYGIENE003"), 1)
+	for f in testOver {
+		if f.ruleId == "HYGIENE003" {
+			t.Assert(f.severity.Equals(.Info))
+		}
+	}
 
 	// Workspace BOM handling must not cascade into MANIFEST006.
 	let root = t.TempDir()
@@ -356,7 +371,7 @@ fun TestFormatTerminalJsonAndSarifStrict(t: ^testing.Test) {
 		}
 	}
 	t.Equal(driver.GetStr("name"), .Some("lin-audit"))
-	t.Equal(driver.GetStr("version"), .Some("0.3.1"))
+	t.Equal(driver.GetStr("version"), .Some("0.3.2"))
 	let rules = match driver.GetArr("rules") {
 		.Some(rs) => rs
 		.None => {
@@ -565,6 +580,74 @@ fun TestSec001HardcodedSecrets(t: ^testing.Test) {
 	AuditLinSourceText("src/sec_test.lin", badSrc, AuditOptions{}, goodFindings)
 	AuditLinSourceText("src/sec_bench.lin", badSrc, AuditOptions{}, goodFindings)
 	t.Equal(CountRule(goodFindings, "SEC001"), 0)
+}
+
+@Test
+fun TestLin003SkipsParameterizedMain(t: ^testing.Test) {
+	let src = "pub fun " + "Main(children: List[VNode]) -> VNode {\n\tchildren[0]\n}\n"
+	let findings: List[Finding] = []
+	AuditLinSourceText("src/vdom.lin", src, AuditOptions{}, findings)
+	t.Equal(CountRule(findings, "LIN003"), 0)
+}
+
+@Test
+fun TestLin003FiresOnEmptyMainInLibrary(t: ^testing.Test) {
+	let src = "pub fun " + "Main() {\n}\n"
+	let findings: List[Finding] = []
+	AuditLinSourceText("src/entry.lin", src, AuditOptions{}, findings)
+	t.Equal(CountRule(findings, "LIN003"), 1)
+
+	let wsFindings: List[Finding] = []
+	AuditLinSourceText("src/entry.lin", "pub fun " + "Main(  \t ) {\n}\n", AuditOptions{}, wsFindings)
+	t.Equal(CountRule(wsFindings, "LIN003"), 1)
+
+	// Binary packages targeting src/src/main.lin are exempt.
+	let root = t.TempDir()
+	let srcDir = path.Path.New(root).Join("src").AsString()
+	EnsureDirChecked(t, srcDir)
+	let binManifest = "[package]\nname = \"cli\"\nversion = \"0.1.0\"\nlin = \">=0.21.0\"\ndescription = \"CLI\"\ndescription_zh = \"命令行\"\nlicense = \"Apache-2.0\"\n\n[[bin]]\nname = \"cli\"\nentry = \"src\"\n"
+	WriteFileChecked(t, path.Path.New(root).Join("lin.toml").AsString(), binManifest)
+	WriteFileChecked(t, path.Path.New(srcDir).Join("main.lin").AsString(), src)
+	match AuditWorkspace(root, AuditOptions{}) {
+		.Ok(rep) => {
+			t.Equal(CountRule(rep.findings, "LIN003"), 0)
+		}
+		.Err(e) => t.Fail("unexpected error: " + e.ToString())
+	}
+}
+
+@Test
+fun TestLin005SkippedForLin0210AndAbove(t: ^testing.Test) {
+	let root = t.TempDir()
+	let srcDir = path.Path.New(root).Join("src").AsString()
+	EnsureDirChecked(t, srcDir)
+	let manifest = "[package]\nname = \"modern\"\nversion = \"0.1.0\"\nlin = \">=0.21.0\"\ndescription = \"Modern\"\ndescription_zh = \"现代\"\nlicense = \"Apache-2.0\"\n"
+	let spawnSrc = "pub fun Run() -> I64 {\n\tlet h = spawn {\n\t\tif true { return 1 }\n\t\t0\n\t}\n\th.Join()\n}\n"
+	WriteFileChecked(t, path.Path.New(root).Join("lin.toml").AsString(), manifest)
+	WriteFileChecked(t, path.Path.New(srcDir).Join("lib.lin").AsString(), spawnSrc)
+	match AuditWorkspace(root, AuditOptions{}) {
+		.Ok(rep) => {
+			t.Equal(CountRule(rep.findings, "LIN005"), 0)
+		}
+		.Err(e) => t.Fail("unexpected error: " + e.ToString())
+	}
+}
+
+@Test
+fun TestLin005FiresForLin0202(t: ^testing.Test) {
+	let root = t.TempDir()
+	let srcDir = path.Path.New(root).Join("src").AsString()
+	EnsureDirChecked(t, srcDir)
+	let manifest = "[package]\nname = \"legacy\"\nversion = \"0.1.0\"\nlin = \">=0.20.2\"\ndescription = \"Legacy\"\ndescription_zh = \"旧版\"\nlicense = \"Apache-2.0\"\n"
+	let spawnSrc = "pub fun Run() -> I64 {\n\tlet h = spawn {\n\t\tif true { return 1 }\n\t\t0\n\t}\n\th.Join()\n}\n"
+	WriteFileChecked(t, path.Path.New(root).Join("lin.toml").AsString(), manifest)
+	WriteFileChecked(t, path.Path.New(srcDir).Join("lib.lin").AsString(), spawnSrc)
+	match AuditWorkspace(root, AuditOptions{}) {
+		.Ok(rep) => {
+			t.Equal(CountRule(rep.findings, "LIN005"), 1)
+		}
+		.Err(e) => t.Fail("unexpected error: " + e.ToString())
+	}
 }
 
 @Test

@@ -39,8 +39,30 @@ fun AuditTextLeaksOnly(relPath: String, src: String, findings: List[Finding]) {
 	}
 }
 
-fun WalkDir(absDir: String, relPrefix: String, depth: I64, opts: AuditOptions, findings: List[Finding]) -> I64 ! AuditError {
+fun DeriveDirOptions(absDir: String, parentOpts: AuditOptions, rootOpts: AuditOptions) -> AuditOptions {
+	let manifestPath = path.Path.New(absDir).Join("lin.toml").AsString()
+	let meta = match fs.Lstat(manifestPath) {
+		.Ok(m) => m
+		.Err(_) => {
+			return parentOpts
+		}
+	}
+	if meta.isSymlink || !meta.isFile { return parentOpts }
+	let rawBytes = match fs.ReadBytes(manifestPath) {
+		.Ok(b) => b
+		.Err(_) => {
+			return parentOpts
+		}
+	}
+	let rawSlice = rawBytes.AsSlice()
+	let hasBom = rawSlice.Len() >= 3 && rawSlice[0] == 0xEFu8 && rawSlice[1] == 0xBBu8 && rawSlice[2] == 0xBFu8
+	let bodySlice = if hasBom { rawSlice[3..rawSlice.Len()] } else { rawSlice }
+	ApplyManifestOptions(String.FromBytes(bodySlice), rootOpts)
+}
+
+fun WalkDir(absDir: String, relPrefix: String, depth: I64, parentOpts: AuditOptions, rootOpts: AuditOptions, findings: List[Finding]) -> I64 ! AuditError {
 	if depth > MAX_WALK_DEPTH { return .Err(.MaxDepthExceeded(absDir)) }
+	let dirOpts = DeriveDirOptions(absDir, parentOpts, rootOpts)
 	let entries = match fs.ListEntries(absDir) {
 		.Ok(es) => es
 		.Err(e) => {
@@ -62,7 +84,7 @@ fun WalkDir(absDir: String, relPrefix: String, depth: I64, opts: AuditOptions, f
 		if meta.isSymlink { continue }
 		if meta.isDir {
 			if ShouldSkipDir(name) { continue }
-			scanned += try WalkDir(fullPath, relPath, depth + 1, opts, findings)
+			scanned += try WalkDir(fullPath, relPath, depth + 1, dirOpts, rootOpts, findings)
 			continue
 		}
 		if !meta.isFile { continue }
@@ -80,19 +102,19 @@ fun WalkDir(absDir: String, relPrefix: String, depth: I64, opts: AuditOptions, f
 			}
 		}
 		scanned += 1
-		let enc = AuditFileEncoding(relPath, rawBytes.AsSlice(), isLin, opts, findings)
+		let enc = AuditFileEncoding(relPath, rawBytes.AsSlice(), isLin, dirOpts, findings)
 
 		let rawSlice = rawBytes.AsSlice()
 		let bodySlice = if enc.hasBom && rawSlice.Len() >= 3 { rawSlice[3..rawSlice.Len()] } else { rawSlice }
 		let src = String.FromBytes(bodySlice)
 		if isManifest {
-			AuditManifestText(relPath, src, opts, findings)
+			AuditManifestText(relPath, src, dirOpts, findings)
 			AuditTextLeaksOnly(relPath, src, findings)
 		} else if isLock {
 			AuditLockfileText(relPath, src, findings)
 			AuditTextLeaksOnly(relPath, src, findings)
 		} else if isLin {
-			AuditLinSourceText(relPath, src, opts, findings)
+			AuditLinSourceText(relPath, src, dirOpts, findings)
 		} else if isLeakText {
 			AuditTextLeaksOnly(relPath, src, findings)
 		}
@@ -109,6 +131,6 @@ pub fun AuditWorkspace(rootDir: String, opts: AuditOptions) -> AuditReport ! Aud
 	if !fs.IsDir(rootDir) { return .Err(.NotADirectory(rootDir)) }
 
 	let findings: List[Finding] = []
-	let scanned = try WalkDir(rootDir, "", 0, opts, findings)
+	let scanned = try WalkDir(rootDir, "", 0, opts, opts, findings)
 	.Ok(AuditReport{ filesScanned: scanned; findings: findings })
 }

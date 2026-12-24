@@ -149,6 +149,33 @@ fun BytesHasBareForAfterFatArrow(code: Slice[U8]) -> Bool {
 	false
 }
 
+@NoGC
+fun HasEmptyPubMainBytes(code: Slice[U8], pubMainPrefix: Slice[U8]) -> Bool {
+	let n = code.Len()
+	let p = pubMainPrefix.Len()
+	if p == 0 || n < p + 2 { return false }
+	var start: I64 = 0
+	for start + p <= n {
+		let pos = BytesIndexOf(code, pubMainPrefix, start)
+		if pos < 0 { return false }
+		if pos == 0 || !IsIdentChar(code[pos - 1]) {
+			var j = pos + p
+			for j < n && (code[j] == b' ' || code[j] == b'\t') {
+				j += 1
+			}
+			if j < n && code[j] == b'(' {
+				j += 1
+				for j < n && (code[j] == b' ' || code[j] == b'\t') {
+					j += 1
+				}
+				if j < n && code[j] == b')' { return true }
+			}
+		}
+		start = pos + 1
+	}
+	false
+}
+
 fun HasConstArrayDeclBytes(code: Slice[U8], arrTok: Slice[U8], eqArrTok: Slice[U8]) -> Bool {
 	let t = BytesTrim(code)
 	if !BytesStartsWith(t, "const ".Bytes()) && !BytesStartsWith(t, "pub const ".Bytes()) {
@@ -320,11 +347,12 @@ pub fun AuditFileEncoding(relPath: String, rawBytes: Slice[U8], isLinFile: Bool,
 		})
 	}
 	if isLinFile {
-		let maxLines = if IsTestFile(relPath) { opts.maxTestLines } else { opts.maxFileLines }
+		let isTest = IsTestFile(relPath)
+		let maxLines = if isTest { opts.maxTestLines } else { opts.maxFileLines }
 		if maxLines > 0 && enc.lineCount > maxLines {
 			findings.Push(Finding{
 				ruleId: "HYGIENE003"
-				severity: .Warn
+				severity: if isTest { .Info } else { .Warn }
 				file: relPath
 				line: enc.lineCount
 				message: "file has " + enc.lineCount.ToString() + " lines (limit " + maxLines.ToString() + ")"
@@ -357,7 +385,7 @@ pub fun AuditLinSourceText(relPath: String, src: String, opts: AuditOptions, fin
 	let attrLnkStr = "@Li" + "nk"
 	let unsafeKwStr = "un" + "safe"
 	let i64ToStrStr = "I64To" + "String"
-	let pubMainStr = "pub fun " + "Main("
+	let pubMainStr = "pub fun " + "Main"
 	let arrTokStr = ": Arr" + "ay["
 	let eqArrTokStr = ":Arr" + "ay["
 	let beginKeyStr = "-----" + "BEGIN "
@@ -494,13 +522,13 @@ pub fun AuditLinSourceText(relPath: String, src: String, opts: AuditOptions, fin
 					})
 				}
 
-				if inLibSrc && !isTest && BytesContains(code, pubMain) {
+				if inLibSrc && !isTest && !opts.isBinaryPackage && HasEmptyPubMainBytes(code, pubMain) {
 					findings.Push(Finding{
 						ruleId: "LIN003"
 						severity: .Error
 						file: relPath
 						line: lineNum
-						message: "library src/ must not define " + pubMainStr + ") (C14)"
+						message: "library src/ must not define " + pubMainStr + "() (C14)"
 					})
 				}
 
@@ -517,17 +545,19 @@ pub fun AuditLinSourceText(relPath: String, src: String, opts: AuditOptions, fin
 					})
 				}
 
-				if hasOpenBrace && BytesContainsWord(code, spawnKw) {
-					spawnDepths.Push(braceDepth + 1)
-				}
-				if spawnDepths.Len() > 0 && BytesContainsWord(code, returnKw) {
-					findings.Push(Finding{
-						ruleId: "LIN005"
-						severity: .Warn
-						file: relPath
-						line: lineNum
-						message: "early return inside spawn block may drop return value (C2 / ISSUE-057)"
-					})
+				if opts.checkLin005 {
+					if hasOpenBrace && BytesContainsWord(code, spawnKw) {
+						spawnDepths.Push(braceDepth + 1)
+					}
+					if spawnDepths.Len() > 0 && BytesContainsWord(code, returnKw) {
+						findings.Push(Finding{
+							ruleId: "LIN005"
+							severity: .Warn
+							file: relPath
+							line: lineNum
+							message: "early return inside spawn block may drop return value (C2 / ISSUE-057)"
+						})
+					}
 				}
 			}
 

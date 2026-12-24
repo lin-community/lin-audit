@@ -75,10 +75,12 @@ def AuditError: ToString {
 /// Configuration options controlling which checks and limits apply during an audit.
 pub struct AuditOptions {
 	pub maxFileLines: I64 = 600
-	pub maxTestLines: I64 = 800
+	pub maxTestLines: I64 = 1200
 	pub allowUnsafe: Bool = false
 	pub allowFfi: Bool = false
 	pub checkC1ToC20: Bool = true
+	pub isBinaryPackage: Bool = false
+	pub checkLin005: Bool = true
 }
 
 /// Aggregated result of auditing a workspace directory.
