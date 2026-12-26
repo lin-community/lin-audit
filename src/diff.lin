@@ -1,0 +1,380 @@
+//! Semantic API and behavior boundary diff engine over `lin inspect --format json`
+//! and `lin-audit --json` snapshots.
+//!
+//! Supports `lin inspect` `schemaVersion: 1` today (public functions/structs/enums,
+//! safety attributes such as `@NoGC`/`@NoAlloc`/`@NoBlocking`/`@Pure`/`@Extern`,
+//! and root capability imports) and is forward-compatible with optional per-function
+//! `effects` objects (`schemaVersion >= 2`).
+
+import std.json
+
+fun IsSafetyConstraintAttr(name: String) -> Bool {
+	name == "NoGC" || name == "NoAlloc" || name == "NoBlocking" || name == "Pure"
+}
+
+fun IsFfiAttr(name: String) -> Bool {
+	name == "Extern" || name == "Link"
+}
+
+fun IsCapabilityImport(path: String) -> Bool {
+	path == "std.ffi" || path == "std.net" || path == "std.http" || path == "std.process" || path == "std.os" || path == "std.fs" || path == "std.tls"
+}
+
+fun PushDiff(entries: List[DiffEntry], cat: String, sev: ChangeSeverity, sym: String, summary: String, before: String, after: String) {
+	entries.Push(DiffEntry{
+		category: cat
+		severity: sev
+		symbol: sym
+		summary: summary
+		before: before
+		after: after
+	})
+}
+
+fun CompareImports(before: InspectSnap, after: InspectSnap, entries: List[DiffEntry]) {
+	for imp in after.importOrder {
+		if !before.imports.Has(imp) {
+			let cap = IsCapabilityImport(imp)
+			let sev: ChangeSeverity = if cap { .Risk } else { .Info }
+			let msg = if cap { "root package added capability import '" + imp + "'" } else { "root package added import '" + imp + "'" }
+			PushDiff(entries, "import", sev, imp, msg, "", imp)
+		}
+	}
+	for imp in before.importOrder {
+		if !after.imports.Has(imp) {
+			PushDiff(entries, "import", .Info, imp, "root package removed import '" + imp + "'", imp, "")
+		}
+	}
+}
+
+fun CompareFuncAttrsAndEffects(bf: FuncSnap, af: FuncSnap, entries: List[DiffEntry]) {
+	for attr in bf.attrs {
+		if !HasString(af.attrs, attr) && IsSafetyConstraintAttr(attr) {
+			PushDiff(entries, "attr", .Risk, bf.key, "safety constraint @" + attr + " was removed", "@" + attr, "")
+		}
+	}
+	for attr in af.attrs {
+		if !HasString(bf.attrs, attr) && IsFfiAttr(attr) {
+			PushDiff(entries, "attr", .Risk, af.key, "FFI attribute @" + attr + " was added", "", "@" + attr)
+		}
+	}
+	if bf.hasEffects && af.hasEffects {
+		for ek in EffectKeys() {
+			let bVal = match bf.effects.Get(ek) {
+				.Some(v) => v
+				.None => false
+			}
+			let aVal = match af.effects.Get(ek) {
+				.Some(v) => v
+				.None => false
+			}
+			if !bVal && aVal {
+				PushDiff(entries, "effects", .Risk, af.key, "behavior effect '" + ek + "' expanded from false to true", ek + "=false", ek + "=true")
+			}
+		}
+	}
+}
+
+fun NewFuncRiskEffectKeys() -> List[String] {
+	["usesUnsafe", "callsExtern", "callsBlocking", "mutatesGlobal", "hasAsm", "hasUnknownCall"]
+}
+
+fun CompareFunctions(before: InspectSnap, after: InspectSnap, entries: List[DiffEntry]) {
+	for k in before.funcOrder {
+		let bf = match before.funcs.Get(k) {
+			.Some(v) => v
+			.None => {
+				continue
+			}
+		}
+		match after.funcs.Get(k) {
+			.None => {
+				if bf.vis == "pub" {
+					PushDiff(entries, "api", .Breaking, k, "public function/method removed", bf.sig, "")
+				}
+			}
+			.Some(af) => {
+				if bf.vis == "pub" && af.vis != "pub" {
+					PushDiff(entries, "api", .Breaking, k, "public visibility narrowed to " + af.vis, "pub " + bf.sig, af.vis + " " + af.sig)
+				} else if bf.vis == "pub" && af.vis == "pub" && bf.sig != af.sig {
+					PushDiff(entries, "api", .Breaking, k, "public signature changed", bf.sig, af.sig)
+				} else if bf.vis != "pub" && af.vis == "pub" {
+					PushDiff(entries, "api", .Additive, k, "function/method exported as public", bf.vis, "pub " + af.sig)
+				}
+				CompareFuncAttrsAndEffects(bf, af, entries)
+			}
+		}
+	}
+	for k in after.funcOrder {
+		if before.funcs.Has(k) { continue }
+		let af = match after.funcs.Get(k) {
+			.Some(v) => v
+			.None => {
+				continue
+			}
+		}
+		if af.vis == "pub" {
+			PushDiff(entries, "api", .Additive, k, "public function/method added", "", af.sig)
+		}
+		for attr in af.attrs {
+			if IsFfiAttr(attr) {
+				PushDiff(entries, "attr", .Risk, k, "new function introduces FFI attribute @" + attr, "", "@" + attr)
+			}
+		}
+		if af.hasEffects {
+			for ek in NewFuncRiskEffectKeys() {
+				let aVal = match af.effects.Get(ek) {
+					.Some(v) => v
+					.None => false
+				}
+				if aVal {
+					PushDiff(entries, "effects", .Risk, k, "new function introduces behavior effect '" + ek + "'", "", ek + "=true")
+				}
+			}
+		}
+	}
+}
+
+fun CompareStructs(before: InspectSnap, after: InspectSnap, entries: List[DiffEntry]) {
+	for nm in before.structOrder {
+		let bs = match before.structs.Get(nm) {
+			.Some(v) => v
+			.None => {
+				continue
+			}
+		}
+		match after.structs.Get(nm) {
+			.None => {
+				if bs.vis == "pub" {
+					PushDiff(entries, "api", .Breaking, nm, "public struct removed", bs.sig, "")
+				}
+			}
+			.Some(as_) => {
+				if bs.vis != "pub" && as_.vis == "pub" {
+					PushDiff(entries, "api", .Additive, nm, "struct exported as public", bs.vis, "pub " + as_.sig)
+					continue
+				}
+				if bs.vis != "pub" { continue }
+				if as_.vis != "pub" {
+					PushDiff(entries, "api", .Breaking, nm, "public struct visibility narrowed to " + as_.vis, "pub " + bs.sig, as_.vis + " " + as_.sig)
+					continue
+				}
+				if bs.sig != as_.sig {
+					PushDiff(entries, "api", .Breaking, nm, "public struct type parameters changed", bs.sig, as_.sig)
+				}
+				for fnm in bs.fieldOrder {
+					let bFld = match bs.fields.Get(fnm) {
+						.Some(v) => v
+						.None => {
+							continue
+						}
+					}
+					if !bFld.StartsWith("pub ") { continue }
+					match as_.fields.Get(fnm) {
+						.None => PushDiff(entries, "api", .Breaking, nm + "." + fnm, "public struct field removed", bFld, "")
+						.Some(aFld) => {
+							if aFld != bFld {
+								PushDiff(entries, "api", .Breaking, nm + "." + fnm, "public struct field changed", bFld, aFld)
+							}
+						}
+					}
+				}
+				for fnm in as_.fieldOrder {
+					if bs.fields.Has(fnm) { continue }
+					let aFld = match as_.fields.Get(fnm) {
+						.Some(v) => v
+						.None => {
+							continue
+						}
+					}
+					if aFld.StartsWith("pub ") {
+						PushDiff(entries, "api", .Additive, nm + "." + fnm, "public struct field added", "", aFld)
+					}
+				}
+			}
+		}
+	}
+	for nm in after.structOrder {
+		if before.structs.Has(nm) { continue }
+		let as_ = match after.structs.Get(nm) {
+			.Some(v) => v
+			.None => {
+				continue
+			}
+		}
+		if as_.vis == "pub" {
+			PushDiff(entries, "api", .Additive, nm, "public struct added", "", as_.sig)
+		}
+	}
+}
+
+fun CompareEnums(before: InspectSnap, after: InspectSnap, entries: List[DiffEntry]) {
+	for nm in before.enumOrder {
+		let be = match before.enums.Get(nm) {
+			.Some(v) => v
+			.None => {
+				continue
+			}
+		}
+		match after.enums.Get(nm) {
+			.None => {
+				if be.vis == "pub" {
+					PushDiff(entries, "api", .Breaking, nm, "public enum removed", be.sig, "")
+				}
+			}
+			.Some(ae) => {
+				if be.vis != "pub" && ae.vis == "pub" {
+					PushDiff(entries, "api", .Additive, nm, "enum exported as public", be.vis, "pub " + ae.sig)
+					continue
+				}
+				if be.vis != "pub" { continue }
+				if ae.vis != "pub" {
+					PushDiff(entries, "api", .Breaking, nm, "public enum visibility narrowed to " + ae.vis, "pub " + be.sig, ae.vis + " " + ae.sig)
+					continue
+				}
+				if be.sig != ae.sig {
+					PushDiff(entries, "api", .Breaking, nm, "public enum signature or base type changed", be.sig, ae.sig)
+				}
+				for vnm in be.variantOrder {
+					let bVar = match be.variants.Get(vnm) {
+						.Some(v) => v
+						.None => {
+							continue
+						}
+					}
+					match ae.variants.Get(vnm) {
+						.None => PushDiff(entries, "api", .Breaking, nm + "." + vnm, "public enum variant removed", vnm + bVar, "")
+						.Some(aVar) => {
+							if aVar != bVar {
+								PushDiff(entries, "api", .Breaking, nm + "." + vnm, "public enum variant payload changed", vnm + bVar, vnm + aVar)
+							}
+						}
+					}
+				}
+				for vnm in ae.variantOrder {
+					if !be.variants.Has(vnm) {
+						let aVar = match ae.variants.Get(vnm) {
+							.Some(v) => v
+							.None => ""
+						}
+						PushDiff(entries, "api", .Additive, nm + "." + vnm, "public enum variant added", "", vnm + aVar)
+					}
+				}
+			}
+		}
+	}
+	for nm in after.enumOrder {
+		if before.enums.Has(nm) { continue }
+		let ae = match after.enums.Get(nm) {
+			.Some(v) => v
+			.None => {
+				continue
+			}
+		}
+		if ae.vis == "pub" {
+			PushDiff(entries, "api", .Additive, nm, "public enum added", "", ae.sig)
+		}
+	}
+}
+
+/// Compares two `lin inspect --format json` snapshots for root-package public API
+/// changes, safety attribute removals, capability import additions, and optional
+/// function-level `effects` expansions (`schemaVersion >= 2`).
+pub fun DiffInspectJson(beforeJson: String, afterJson: String) -> BehaviorDiffReport ! DiffError {
+	let before = try ParseInspectSnapshot(beforeJson)
+	let after = try ParseInspectSnapshot(afterJson)
+	let entries: List[DiffEntry] = []
+	CompareImports(before, after, entries)
+	CompareFunctions(before, after, entries)
+	CompareStructs(before, after, entries)
+	CompareEnums(before, after, entries)
+	.Ok(BehaviorDiffReport{
+		beforeSchemaVersion: before.schemaVersion
+		afterSchemaVersion: after.schemaVersion
+		effectsAvailable: before.effectsAvailable && after.effectsAvailable
+		entries: entries
+	})
+}
+
+struct AuditSnap {
+	order: List[String]
+	severities: Map[String, String]
+}
+
+fun ParseAuditSnapshot(src: String) -> AuditSnap ! DiffError {
+	let root = match json.Parse(src) {
+		.Ok(v) => v
+		.Err(e) => {
+			return .Err(.InvalidJson(e.ToString()))
+		}
+	}
+	let order: List[String] = []
+	let severities: Map[String, String] = [:]
+	match root.GetArr("findings") {
+		.Some(arr) => {
+			for item in arr {
+				let ruleId = StrOr(item, "ruleId", "")
+				let sev = StrOr(item, "severity", "info")
+				let file = StrOr(item, "file", "")
+				let msg = StrOr(item, "message", "")
+				let key = ruleId + "|" + file + "|" + msg
+				if !severities.Has(key) {
+					order.Push(key)
+				}
+				severities.Set(key, sev)
+			}
+		}
+		.None => {
+			return .Err(.UnsupportedSchema("missing 'findings' array in lin-audit JSON"))
+		}
+	}
+	.Ok(AuditSnap{ order: order; severities: severities })
+}
+
+/// Compares two `lin-audit --json` reports, surfacing newly introduced safety/security
+/// errors as `Risk` and resolved findings as `Info`.
+pub fun DiffAuditJson(beforeJson: String, afterJson: String) -> BehaviorDiffReport ! DiffError {
+	let before = try ParseAuditSnapshot(beforeJson)
+	let after = try ParseAuditSnapshot(afterJson)
+	let entries: List[DiffEntry] = []
+
+	for key in after.order {
+		if !before.severities.Has(key) {
+			let sevStr = match after.severities.Get(key) {
+				.Some(v) => v
+				.None => "info"
+			}
+			let isHighRisk = sevStr == "error" || key.StartsWith("SAFE") || key.StartsWith("SEC")
+			PushDiff(entries, "audit", if isHighRisk { .Risk } else { .Info }, key, "new lin-audit finding (" + sevStr + ")", "", key)
+		}
+	}
+	for key in before.order {
+		if !after.severities.Has(key) {
+			PushDiff(entries, "audit", .Info, key, "resolved lin-audit finding", key, "")
+		}
+	}
+
+	.Ok(BehaviorDiffReport{
+		beforeSchemaVersion: 1
+		afterSchemaVersion: 1
+		effectsAvailable: false
+		entries: entries
+	})
+}
+
+/// Merges two `BehaviorDiffReport` instances (for example, `inspect` + `audit` diffs).
+pub fun MergeBehaviorDiffs(a: BehaviorDiffReport, b: BehaviorDiffReport) -> BehaviorDiffReport {
+	let merged: List[DiffEntry] = []
+	for e in a.entries {
+		merged.Push(e)
+	}
+	for e in b.entries {
+		merged.Push(e)
+	}
+	BehaviorDiffReport{
+		beforeSchemaVersion: a.beforeSchemaVersion
+		afterSchemaVersion: a.afterSchemaVersion
+		effectsAvailable: a.effectsAvailable || b.effectsAvailable
+		entries: merged
+	}
+}

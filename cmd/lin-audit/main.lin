@@ -4,6 +4,7 @@
 //! package root via `lin build cmd/lin-audit -o lin-audit`.
 
 import src as lin_audit
+import std.fs
 import std.os
 
 fun HasNoColorEnv() -> Bool {
@@ -13,8 +14,152 @@ fun HasNoColorEnv() -> Bool {
 	}
 }
 
+fun ReadTextFile(filePath: String) -> String ! String {
+	match fs.ReadBytes(filePath) {
+		.Ok(bs) => .Ok(String.FromBytes(bs.AsSlice()))
+		.Err(e) => .Err("cannot read '" + filePath + "': " + e.ToString())
+	}
+}
+
+fun RunDiffSubcommand(args: List[String]) {
+	var beforeInspect = ""
+	var afterInspect = ""
+	var beforeAudit = ""
+	var afterAudit = ""
+	var formatJson = false
+	var noColor = HasNoColorEnv()
+	var failOnBreaking = false
+	var failOnRisk = false
+
+	var i: I64 = 2
+	for i < args.Len() {
+		let arg = args[i]
+		if arg == "--before-inspect" && i + 1 < args.Len() {
+			i += 1
+			beforeInspect = args[i]
+		} else if arg == "--after-inspect" && i + 1 < args.Len() {
+			i += 1
+			afterInspect = args[i]
+		} else if arg == "--before-audit" && i + 1 < args.Len() {
+			i += 1
+			beforeAudit = args[i]
+		} else if arg == "--after-audit" && i + 1 < args.Len() {
+			i += 1
+			afterAudit = args[i]
+		} else if arg == "--json" {
+			formatJson = true
+		} else if arg == "--no-color" {
+			noColor = true
+		} else if arg == "--fail-on-breaking" {
+			failOnBreaking = true
+		} else if arg == "--fail-on-risk" {
+			failOnRisk = true
+		} else if arg == "--help" || arg == "-h" {
+			os.WriteStdout("usage: lin-audit diff --before-inspect <a.json> --after-inspect <b.json> [--before-audit <a.json> --after-audit <b.json>] [--json] [--no-color] [--fail-on-breaking] [--fail-on-risk]\n")
+			return
+		} else {
+			os.WriteStderr("error: unknown diff argument: " + arg + "\n")
+			os.Exit(2)
+		}
+		i += 1
+	}
+
+	let hasInspect = beforeInspect != "" || afterInspect != ""
+	let hasAudit = beforeAudit != "" || afterAudit != ""
+	if !hasInspect && !hasAudit {
+		os.WriteStderr("error: provide --before-inspect/--after-inspect and/or --before-audit/--after-audit\n")
+		os.Exit(2)
+	}
+	if hasInspect && (beforeInspect == "" || afterInspect == "") {
+		os.WriteStderr("error: both --before-inspect and --after-inspect are required\n")
+		os.Exit(2)
+	}
+	if hasAudit && (beforeAudit == "" || afterAudit == "") {
+		os.WriteStderr("error: both --before-audit and --after-audit are required\n")
+		os.Exit(2)
+	}
+
+	var combined = lin_audit.BehaviorDiffReport{
+		beforeSchemaVersion: 1
+		afterSchemaVersion: 1
+		effectsAvailable: false
+		entries: []
+	}
+	var hasCombined = false
+
+	if hasInspect {
+		let bText = match ReadTextFile(beforeInspect) {
+			.Ok(s) => s
+			.Err(e) => {
+				os.WriteStderr("error: " + e + "\n")
+				os.Exit(2)
+				return
+			}
+		}
+		let aText = match ReadTextFile(afterInspect) {
+			.Ok(s) => s
+			.Err(e) => {
+				os.WriteStderr("error: " + e + "\n")
+				os.Exit(2)
+				return
+			}
+		}
+		match lin_audit.DiffInspectJson(bText, aText) {
+			.Ok(r) => {
+				combined = r
+				hasCombined = true
+			}
+			.Err(e) => {
+				os.WriteStderr("error: " + e.ToString() + "\n")
+				os.Exit(2)
+				return
+			}
+		}
+	}
+
+	if hasAudit {
+		let bText = match ReadTextFile(beforeAudit) {
+			.Ok(s) => s
+			.Err(e) => {
+				os.WriteStderr("error: " + e + "\n")
+				os.Exit(2)
+				return
+			}
+		}
+		let aText = match ReadTextFile(afterAudit) {
+			.Ok(s) => s
+			.Err(e) => {
+				os.WriteStderr("error: " + e + "\n")
+				os.Exit(2)
+				return
+			}
+		}
+		match lin_audit.DiffAuditJson(bText, aText) {
+			.Ok(r) => {
+				combined = if hasCombined { lin_audit.MergeBehaviorDiffs(combined, r) } else { r }
+			}
+			.Err(e) => {
+				os.WriteStderr("error: " + e.ToString() + "\n")
+				os.Exit(2)
+				return
+			}
+		}
+	}
+
+	let out = if formatJson { lin_audit.FormatDiffJson(combined) + "\n" } else { lin_audit.FormatDiffTerminal(combined, noColor) }
+	os.WriteStdout(out)
+
+	if failOnBreaking && combined.BreakingCount() > 0 || failOnRisk && combined.RiskCount() > 0 {
+		os.Exit(1)
+	}
+}
+
 pub fun Main() {
 	let args = os.Args()
+	if args.Len() >= 2 && args[1] == "diff" {
+		RunDiffSubcommand(args)
+		return
+	}
 	var target = "."
 	var format = "terminal"
 	var noColor = HasNoColorEnv()
@@ -35,7 +180,7 @@ pub fun Main() {
 		} else if arg == "--allow-ffi" {
 			allowFfi = true
 		} else if arg == "--help" || arg == "-h" {
-			os.WriteStdout("usage: lin-audit [dir] [--json|--sarif] [--no-color] [--allow-unsafe] [--allow-ffi]\n")
+			os.WriteStdout("usage: lin-audit [dir] [--json|--sarif] [--no-color] [--allow-unsafe] [--allow-ffi]\n       lin-audit diff --before-inspect <a.json> --after-inspect <b.json> [--before-audit <a.json> --after-audit <b.json>] [--json] [--no-color] [--fail-on-breaking] [--fail-on-risk]\n")
 			return
 		} else {
 			target = arg

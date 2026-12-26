@@ -1,0 +1,157 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.json
+import std.testing
+
+fun SampleInspectBeforeV1() -> String {
+	"{\"schemaVersion\":1,\"experimental\":true,\"projectDir\":\"demo\",\"modules\":[{\"file\":\"src/lib.lin\",\"modAlias\":\"\",\"pkgName\":\"demo\",\"imports\":[{\"path\":\"std.strings\",\"alias\":\"\",\"items\":[]}]}],\"structs\":[{\"name\":\"Config\",\"modAlias\":\"\",\"file\":\"src/lib.lin\",\"line\":4,\"vis\":\"pub\",\"attrs\":[],\"typeParams\":[],\"fields\":[{\"name\":\"timeoutMs\",\"line\":5,\"type\":\"I64\",\"resolvedType\":\"I64\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[]}]}],\"enums\":[{\"name\":\"Mode\",\"modAlias\":\"\",\"file\":\"src/lib.lin\",\"line\":8,\"vis\":\"pub\",\"attrs\":[],\"typeParams\":[],\"baseType\":\"\",\"variants\":[{\"name\":\"Fast\",\"payloadTypes\":[]},{\"name\":\"Safe\",\"payloadTypes\":[\"I64\"]}]}],\"functions\":[{\"owner\":\"\",\"traitName\":\"\",\"name\":\"ParseHeader\",\"modAlias\":\"\",\"file\":\"src/lib.lin\",\"line\":14,\"vis\":\"pub\",\"attrs\":[{\"name\":\"NoGC\",\"modAlias\":\"\",\"line\":13,\"args\":[]}],\"typeParams\":[],\"params\":[{\"name\":\"buf\",\"type\":\"Slice[U8]\",\"resolvedType\":\"Slice[U8]\",\"isVar\":false,\"isSelf\":false,\"isVariadic\":false}],\"retType\":\"I64\",\"resolvedRetType\":\"I64\"},{\"owner\":\"\",\"traitName\":\"\",\"name\":\"Helper\",\"modAlias\":\"\",\"file\":\"src/lib.lin\",\"line\":20,\"vis\":\"pub\",\"attrs\":[],\"typeParams\":[],\"params\":[],\"retType\":\"Unit\",\"resolvedRetType\":\"Unit\"}]}"
+}
+
+fun SampleInspectAfterDriftedV1() -> String {
+	"{\"schemaVersion\":1,\"experimental\":true,\"projectDir\":\"demo\",\"modules\":[{\"file\":\"src/lib.lin\",\"modAlias\":\"\",\"pkgName\":\"demo\",\"imports\":[{\"path\":\"std.strings\",\"alias\":\"\",\"items\":[]},{\"path\":\"std.net\",\"alias\":\"\",\"items\":[]}]}],\"structs\":[{\"name\":\"Config\",\"modAlias\":\"\",\"file\":\"src/lib.lin\",\"line\":4,\"vis\":\"pub\",\"attrs\":[],\"typeParams\":[],\"fields\":[{\"name\":\"timeoutMs\",\"line\":5,\"type\":\"String\",\"resolvedType\":\"String\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[]}]}],\"enums\":[{\"name\":\"Mode\",\"modAlias\":\"\",\"file\":\"src/lib.lin\",\"line\":8,\"vis\":\"pub\",\"attrs\":[],\"typeParams\":[],\"baseType\":\"\",\"variants\":[{\"name\":\"Fast\",\"payloadTypes\":[]},{\"name\":\"Turbo\",\"payloadTypes\":[]}]}],\"functions\":[{\"owner\":\"\",\"traitName\":\"\",\"name\":\"ParseHeader\",\"modAlias\":\"\",\"file\":\"src/lib.lin\",\"line\":14,\"vis\":\"pub\",\"attrs\":[],\"typeParams\":[],\"params\":[{\"name\":\"buf\",\"type\":\"String\",\"resolvedType\":\"String\",\"isVar\":false,\"isSelf\":false,\"isVariadic\":false}],\"retType\":\"I64\",\"resolvedRetType\":\"I64\"},{\"owner\":\"\",\"traitName\":\"\",\"name\":\"NewExport\",\"modAlias\":\"\",\"file\":\"src/lib.lin\",\"line\":25,\"vis\":\"pub\",\"attrs\":[],\"typeParams\":[],\"params\":[],\"retType\":\"Bool\",\"resolvedRetType\":\"Bool\"}]}"
+}
+
+fun SampleInspectEffectsV2(canGc: Bool, blocking: Bool, unknown: Bool) -> String {
+	let gcStr = if canGc { "true" } else { "false" }
+	let blkStr = if blocking { "true" } else { "false" }
+	let unkStr = if unknown { "true" } else { "false" }
+	"{\"schemaVersion\":2,\"experimental\":false,\"projectDir\":\"demo\",\"modules\":[],\"structs\":[],\"enums\":[],\"functions\":[{\"owner\":\"\",\"traitName\":\"\",\"name\":\"HotPath\",\"modAlias\":\"\",\"file\":\"src/hot.lin\",\"line\":1,\"vis\":\"pub\",\"attrs\":[{\"name\":\"NoGC\",\"modAlias\":\"\",\"line\":1,\"args\":[]}],\"typeParams\":[],\"params\":[],\"retType\":\"Unit\",\"resolvedRetType\":\"Unit\",\"effects\":{\"canTriggerGc\":" + gcStr + ",\"usesUnsafe\":false,\"callsExtern\":false,\"callsBlocking\":" + blkStr + ",\"mutatesGlobal\":false,\"hasAsm\":false,\"hasUnknownCall\":" + unkStr + "}}]}"
+}
+
+@Test
+fun TestDiffInspectIdenticalZeroEntries(t: ^testing.Test) {
+	let snap = SampleInspectBeforeV1()
+	let report = match DiffInspectJson(snap, snap) {
+		.Ok(r) => r
+		.Err(e) => {
+			t.Fail("unexpected error: " + e.ToString())
+			return
+		}
+	}
+	t.Assert(report.Passed())
+	t.Equal(report.entries.Len(), 0)
+	t.Assert(!report.effectsAvailable)
+}
+
+@Test
+fun TestDiffInspectDetectsBreakingAndRiskDrift(t: ^testing.Test) {
+	let report = match DiffInspectJson(SampleInspectBeforeV1(), SampleInspectAfterDriftedV1()) {
+		.Ok(r) => r
+		.Err(e) => {
+			t.Fail("unexpected error: " + e.ToString())
+			return
+		}
+	}
+	t.Assert(!report.Passed())
+	// Breaking: ParseHeader signature, Helper removed, Config.timeoutMs type, Mode.Safe removed
+	t.Equal(report.BreakingCount(), 4)
+	// Risk: @NoGC removed from ParseHeader + std.net capability import added
+	t.Equal(report.RiskCount(), 2)
+	// Additive: NewExport + Mode.Turbo
+	t.Equal(report.AdditiveCount(), 2)
+
+	let term = FormatDiffTerminal(report, true)
+	t.Assert(term.Contains("BREAK"))
+	t.Assert(term.Contains("RISK "))
+	t.Assert(term.Contains("ParseHeader"))
+	t.Assert(term.Contains("std.net"))
+
+	let js = FormatDiffJson(report)
+	match json.Parse(js) {
+		.Ok(v) => {
+			match v.GetInt("breakingCount") {
+				.Some(n) => t.Equal(n, 4)
+				.None => t.Fail("missing breakingCount in JSON")
+			}
+			match v.GetInt("riskCount") {
+				.Some(n) => t.Equal(n, 2)
+				.None => t.Fail("missing riskCount in JSON")
+			}
+		}
+		.Err(e) => t.Fail("FormatDiffJson produced invalid JSON: " + e.ToString())
+	}
+}
+
+@Test
+fun TestDiffInspectForwardCompatibleEffectsV2(t: ^testing.Test) {
+	let before = SampleInspectEffectsV2(false, false, false)
+	let after = SampleInspectEffectsV2(true, true, true)
+	let report = match DiffInspectJson(before, after) {
+		.Ok(r) => r
+		.Err(e) => {
+			t.Fail("unexpected error: " + e.ToString())
+			return
+		}
+	}
+	t.Assert(report.effectsAvailable)
+	t.Equal(report.BreakingCount(), 0)
+	t.Equal(report.RiskCount(), 3)
+	t.Assert(!report.Passed())
+}
+
+@Test
+fun TestDiffAuditJsonDetectsNewSafetyErrorsAndResolved(t: ^testing.Test) {
+	let before = "{\"filesScanned\":3,\"errorCount\":0,\"warnCount\":1,\"infoCount\":0,\"findings\":[{\"ruleId\":\"HYGIENE003\",\"severity\":\"warn\",\"file\":\"src/old.lin\",\"line\":1,\"message\":\"too long\"}]}"
+	let after = "{\"filesScanned\":3,\"errorCount\":1,\"warnCount\":0,\"infoCount\":0,\"findings\":[{\"ruleId\":\"SAFE002\",\"severity\":\"error\",\"file\":\"src/new.lin\",\"line\":10,\"message\":\"disallowed low-level block\"}]}"
+	let report = match DiffAuditJson(before, after) {
+		.Ok(r) => r
+		.Err(e) => {
+			t.Fail("unexpected error: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(report.RiskCount(), 1)
+	t.Equal(report.InfoCount(), 1)
+	t.Assert(!report.Passed())
+}
+
+@Test
+fun TestDiffNewFuncEffectsStructFieldsEnumBaseAndMerge(t: ^testing.Test) {
+	let before = "{\"schemaVersion\":2,\"modules\":[],\"structs\":[{\"name\":\"Opts\",\"modAlias\":\"\",\"vis\":\"pub\",\"attrs\":[],\"typeParams\":[],\"fields\":[{\"name\":\"a\",\"type\":\"I64\",\"resolvedType\":\"I64\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[]}]},{\"name\":\"InternalBag\",\"modAlias\":\"\",\"vis\":\"private\",\"attrs\":[],\"typeParams\":[],\"fields\":[]}],\"enums\":[{\"name\":\"Code\",\"modAlias\":\"\",\"vis\":\"pub\",\"attrs\":[],\"typeParams\":[],\"baseType\":\"U8\",\"variants\":[{\"name\":\"Ok\",\"payloadTypes\":[]}]},{\"name\":\"SecretState\",\"modAlias\":\"\",\"vis\":\"private\",\"attrs\":[],\"typeParams\":[],\"baseType\":\"\",\"variants\":[{\"name\":\"Init\",\"payloadTypes\":[]}]}],\"functions\":[]}"
+	let after = "{\"schemaVersion\":2,\"modules\":[],\"structs\":[{\"name\":\"Opts\",\"modAlias\":\"\",\"vis\":\"pub\",\"attrs\":[],\"typeParams\":[],\"fields\":[{\"name\":\"a\",\"type\":\"I64\",\"resolvedType\":\"I64\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[]},{\"name\":\"b\",\"type\":\"Bool\",\"resolvedType\":\"Bool\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[]}]},{\"name\":\"InternalBag\",\"modAlias\":\"\",\"vis\":\"pub\",\"attrs\":[],\"typeParams\":[],\"fields\":[]}],\"enums\":[{\"name\":\"Code\",\"modAlias\":\"\",\"vis\":\"pub\",\"attrs\":[],\"typeParams\":[],\"baseType\":\"U16\",\"variants\":[{\"name\":\"Ok\",\"payloadTypes\":[]}]},{\"name\":\"SecretState\",\"modAlias\":\"\",\"vis\":\"pub\",\"attrs\":[],\"typeParams\":[],\"baseType\":\"\",\"variants\":[{\"name\":\"Init\",\"payloadTypes\":[]}]}],\"functions\":[{\"owner\":\"\",\"traitName\":\"\",\"name\":\"NewHelper\",\"modAlias\":\"\",\"vis\":\"private\",\"attrs\":[],\"typeParams\":[],\"params\":[],\"retType\":\"Unit\",\"resolvedRetType\":\"Unit\",\"effects\":{\"canTriggerGc\":true,\"usesUnsafe\":true,\"callsExtern\":false,\"callsBlocking\":true,\"mutatesGlobal\":false,\"hasAsm\":false,\"hasUnknownCall\":false}}]}"
+
+	let inspectDiff = match DiffInspectJson(before, after) {
+		.Ok(r) => r
+		.Err(e) => {
+			t.Fail("unexpected error: " + e.ToString())
+			return
+		}
+	}
+	// Breaking: Code baseType U8 -> U16
+	t.Equal(inspectDiff.BreakingCount(), 1)
+	// Risk: NewHelper introduces usesUnsafe + callsBlocking (canTriggerGc alone is not flagged on new helper)
+	t.Equal(inspectDiff.RiskCount(), 2)
+	// Additive: Opts.b field + InternalBag exported + SecretState exported
+	t.Equal(inspectDiff.AdditiveCount(), 3)
+
+	let auditBefore = "{\"findings\":[]}"
+	let auditAfter = "{\"findings\":[{\"ruleId\":\"SEC001\",\"severity\":\"error\",\"file\":\"src/cfg.lin\",\"line\":2,\"message\":\"hardcoded token\"}]}"
+	let auditDiff = match DiffAuditJson(auditBefore, auditAfter) {
+		.Ok(r) => r
+		.Err(e) => {
+			t.Fail("unexpected audit diff error: " + e.ToString())
+			return
+		}
+	}
+	let merged = MergeBehaviorDiffs(inspectDiff, auditDiff)
+	t.Equal(merged.BreakingCount(), 1)
+	t.Equal(merged.RiskCount(), 3)
+	t.Equal(merged.AdditiveCount(), 3)
+	t.Assert(!merged.Passed())
+}
+
+@Test
+fun TestDiffErrorCases(t: ^testing.Test) {
+	match DiffInspectJson("{not-json", "{}") {
+		.Err(.InvalidJson(_)) => {}
+		_ => t.Fail("expected InvalidJson for malformed inspect JSON")
+	}
+	match DiffInspectJson("{}", "{}") {
+		.Err(.UnsupportedSchema(_)) => {}
+		_ => t.Fail("expected UnsupportedSchema when schemaVersion is missing")
+	}
+	match DiffAuditJson("{}", "{}") {
+		.Err(.UnsupportedSchema(_)) => {}
+		_ => t.Fail("expected UnsupportedSchema when findings array is missing")
+	}
+}

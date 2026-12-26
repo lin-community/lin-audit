@@ -51,11 +51,23 @@ pub fun RunAudit(rootDir: String) {
 
 A CLI entrypoint is provided at [`cmd/lin-audit/main.lin`](cmd/lin-audit/main.lin) (exposed as `[[bin]]` and kept outside library `src/` per C14).
 
+### Semantic API & Behavior Diff (`lin-audit diff`)
+
+Compare two `lin inspect --format json` snapshots (and optionally two `lin-audit --json` reports) to catch breaking public API changes, removed safety constraints (`@NoGC`/`@NoAlloc`/`@NoBlocking`/`@Pure`), newly added capability imports (`std.ffi`/`std.net`/`std.http`/`std.process`/`std.os`/`std.fs`/`std.tls`), newly introduced FFI attributes (`@Extern`/`@Link`), and forward-compatible function `effects` expansions (`schemaVersion >= 2`):
+
+```sh
+lin inspect . --format json > after-inspect.json
+lin-audit diff --before-inspect before-inspect.json --after-inspect after-inspect.json \
+  --fail-on-breaking --fail-on-risk
+```
+
+Add `--before-audit <a.json> --after-audit <b.json>` to merge `lin-audit --json` finding deltas, or `--json` for machine-readable CI/AI output.
+
 ## Public API
 
 - `Severity`: `Info`, `Warn`, `Error` (`AsString()`, `SarifLevel()`, `Badge()`, `Equals(other)`)
 - `Finding`: `{ ruleId: String; severity: Severity; file: String; line: I64; message: String }`
-- `AuditOptions`: `{ maxFileLines: I64 = 600; maxTestLines: I64 = 800; allowUnsafe: Bool = false; allowFfi: Bool = false; checkC1ToC20: Bool = true }`
+- `AuditOptions`: `{ maxFileLines: I64 = 600; maxTestLines: I64 = 1200; allowUnsafe: Bool = false; allowFfi: Bool = false; checkC1ToC20: Bool = true }`
 - `AuditReport`: `{ filesScanned: I64; findings: List[Finding] }` (`ErrorCount()`, `WarnCount()`, `InfoCount()`, `Passed()`)
 - `AuditError`: `EmptyRootDir`, `NotFound(String)`, `NotADirectory(String)`, `MaxDepthExceeded(String)`, `Io(String)` (`ToString()`)
 - `AuditWorkspace(rootDir: String, opts: AuditOptions) -> AuditReport ! AuditError`
@@ -68,6 +80,12 @@ A CLI entrypoint is provided at [`cmd/lin-audit/main.lin`](cmd/lin-audit/main.li
 - `AuditFileEncoding(relPath, rawBytes, isLinFile, opts, findings) -> EncodingCheckResult`
 - `AuditLinSourceText(relPath, src, opts, findings)`
 - `CheckUtf8BomCrlf(data: Slice[U8]) -> EncodingCheckResult`
+- `DiffError` / `ChangeSeverity` / `DiffEntry` / `BehaviorDiffReport` (`BreakingCount()`, `RiskCount()`, `AdditiveCount()`, `InfoCount()`, `Passed()`)
+- `DiffInspectJson(beforeJson: String, afterJson: String) -> BehaviorDiffReport ! DiffError`
+- `DiffAuditJson(beforeJson: String, afterJson: String) -> BehaviorDiffReport ! DiffError`
+- `MergeBehaviorDiffs(a: BehaviorDiffReport, b: BehaviorDiffReport) -> BehaviorDiffReport`
+- `FormatDiffTerminal(report: BehaviorDiffReport, noColor: Bool) -> String`
+- `FormatDiffJson(report: BehaviorDiffReport) -> String`
 
 ## Rules (22 Built-in)
 
@@ -112,7 +130,7 @@ Measured on `aarch64-macos` with `lin 0.21.0` (`lin bench . --samples 5 --time 2
 - Lexical line-oriented scanner (with comment/string masking) rather than a full compiler AST parser; complex multi-line `match` or `spawn` constructs may require manual review.
 - Symbolic links and `.git`, `.lin`, `node_modules`, and `target` directories are skipped during workspace traversal.
 - `cmd/lin-audit/main.lin` is exposed via `[[bin]]` for `lin install lin-community/lin-audit` and `lin build cmd/lin-audit`.
-- Requires Lin `>=0.21.0` (verified on `0.21.0`).
+- Requires Lin `>=0.21.0` (verified on `0.21.0` and `0.21.3`).
 
 ## Links
 

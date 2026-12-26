@@ -1,0 +1,125 @@
+//! Terminal and JSON formatters for `BehaviorDiffReport`.
+
+fun DiffSeverityColor(sev: ChangeSeverity) -> String {
+	match sev {
+		.Breaking => ROSE
+		.Risk => AMBER
+		.Additive => GREEN
+		.Info => CYAN
+	}
+}
+
+/// Formats a `BehaviorDiffReport` as a rounded-box terminal report.
+///
+/// When `noColor` is `true`, no ANSI escape sequences are emitted.
+pub fun FormatDiffTerminal(report: BehaviorDiffReport, noColor: Bool) -> String {
+	let breaking = report.BreakingCount()
+	let risks = report.RiskCount()
+	let adds = report.AdditiveCount()
+	let infos = report.InfoCount()
+	let sb = StringBuilder.WithCapacity(512 + report.entries.Len() * 140)
+
+	let barWidth: I64 = 70
+	sb.Append(Colorize("╭", DIM, noColor))
+	AppendRepeat(sb, Colorize("─", DIM, noColor), barWidth)
+	sb.Append(Colorize("╮\n", DIM, noColor))
+
+	sb.Append(Colorize("│", DIM, noColor))
+	sb.Append(" ")
+	sb.Append(Colorize("lin-audit diff", CYAN, noColor))
+	sb.Append("  ")
+	sb.Append(Colorize("breaking=" + breaking.ToString(), if breaking > 0 { ROSE } else { GREEN }, noColor))
+	sb.Append("  ")
+	sb.Append(Colorize("risk=" + risks.ToString(), if risks > 0 { AMBER } else { GREEN }, noColor))
+	sb.Append("  ")
+	sb.Append(Colorize("add=" + adds.ToString(), DIM, noColor))
+	sb.Append("  ")
+	sb.Append(Colorize("info=" + infos.ToString(), DIM, noColor))
+	sb.Append("  effects=")
+	sb.Append(if report.effectsAvailable { "v2" } else { "v1-only" })
+	sb.Append("\n")
+
+	sb.Append(Colorize("╰", DIM, noColor))
+	AppendRepeat(sb, Colorize("─", DIM, noColor), barWidth)
+	sb.Append(Colorize("╯\n", DIM, noColor))
+
+	if report.entries.Len() == 0 {
+		sb.Append(Colorize("OK   ", GREEN, noColor))
+		sb.Append(" no public API or behavior boundary changes detected\n")
+		return sb.Build()
+	}
+
+	for e in report.entries {
+		let badge = Colorize(e.severity.Badge(), DiffSeverityColor(e.severity), noColor)
+		sb.Append(badge)
+		sb.Append(" ")
+		sb.Append(Colorize("[" + e.category + "]", DIM, noColor))
+		sb.Append(" ")
+		sb.Append(e.symbol)
+		sb.Append(" — ")
+		sb.Append(e.summary)
+		if e.before != "" || e.after != "" {
+			sb.Append(" (")
+			if e.before != "" {
+				sb.Append(e.before)
+			} else {
+				sb.Append("∅")
+			}
+			sb.Append(" → ")
+			if e.after != "" {
+				sb.Append(e.after)
+			} else {
+				sb.Append("∅")
+			}
+			sb.Append(")")
+		}
+		sb.Append("\n")
+	}
+
+	sb.Build()
+}
+
+/// Formats a `BehaviorDiffReport` as a compact deterministic JSON object.
+pub fun FormatDiffJson(report: BehaviorDiffReport) -> String {
+	let sb = StringBuilder.WithCapacity(256 + report.entries.Len() * 180)
+	sb.Append("{\"beforeSchemaVersion\":")
+	sb.Append(report.beforeSchemaVersion.ToString())
+	sb.Append(",\"afterSchemaVersion\":")
+	sb.Append(report.afterSchemaVersion.ToString())
+	sb.Append(",\"effectsAvailable\":")
+	sb.Append(if report.effectsAvailable { "true" } else { "false" })
+	sb.Append(",\"passed\":")
+	sb.Append(if report.Passed() { "true" } else { "false" })
+	sb.Append(",\"breakingCount\":")
+	sb.Append(report.BreakingCount().ToString())
+	sb.Append(",\"riskCount\":")
+	sb.Append(report.RiskCount().ToString())
+	sb.Append(",\"additiveCount\":")
+	sb.Append(report.AdditiveCount().ToString())
+	sb.Append(",\"infoCount\":")
+	sb.Append(report.InfoCount().ToString())
+	sb.Append(",\"entries\":[")
+	var i: I64 = 0
+	for i < report.entries.Len() {
+		if i > 0 {
+			sb.Append(",")
+		}
+		let e = report.entries[i]
+		sb.Append("{\"category\":")
+		AppendJsonStr(sb, e.category)
+		sb.Append(",\"severity\":")
+		AppendJsonStr(sb, e.severity.AsString())
+		sb.Append(",\"symbol\":")
+		AppendJsonStr(sb, e.symbol)
+		sb.Append(",\"summary\":")
+		AppendJsonStr(sb, e.summary)
+		sb.Append(",\"before\":")
+		AppendJsonStr(sb, e.before)
+		sb.Append(",\"after\":")
+		AppendJsonStr(sb, e.after)
+		sb.Append("}")
+		i += 1
+	}
+	sb.Append("]}")
+	sb.Build()
+}

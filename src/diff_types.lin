@@ -1,0 +1,130 @@
+//! Public types, severities, entries, and report model for `lin-audit diff`.
+
+/// Structured error returned by `DiffInspectJson` and `DiffAuditJson`.
+pub enum DiffError {
+	InvalidJson(String)
+	UnsupportedSchema(String)
+	Io(String)
+}
+
+def DiffError: ToString {
+	/// Formats the diff error as a human-readable diagnostic string.
+	pub fun ToString(self) -> String {
+		match self {
+			.InvalidJson(msg) => "lin-audit diff: invalid JSON: " + msg
+			.UnsupportedSchema(msg) => "lin-audit diff: unsupported schema: " + msg
+			.Io(msg) => "lin-audit diff: " + msg
+		}
+	}
+}
+
+/// Classification of a detected API or behavior boundary change.
+pub enum ChangeSeverity {
+	Breaking
+	Risk
+	Additive
+	Info
+}
+
+def ChangeSeverity {
+	/// Returns the canonical lowercase label (`"breaking"`, `"risk"`, `"additive"`, `"info"`).
+	pub fun AsString(self) -> String {
+		match self {
+			.Breaking => "breaking"
+			.Risk => "risk"
+			.Additive => "additive"
+			.Info => "info"
+		}
+	}
+
+	/// Returns a fixed 5-character uppercase badge for terminal output alignment.
+	pub fun Badge(self) -> String {
+		match self {
+			.Breaking => "BREAK"
+			.Risk => "RISK "
+			.Additive => "ADD  "
+			.Info => "INFO "
+		}
+	}
+}
+
+/// A single semantic API, attribute, capability import, effect, or audit delta.
+pub struct DiffEntry {
+	pub category: String
+	pub severity: ChangeSeverity
+	pub symbol: String
+	pub summary: String
+	pub before: String
+	pub after: String
+}
+
+/// Aggregated semantic API and behavior diff report.
+pub struct BehaviorDiffReport {
+	pub beforeSchemaVersion: I64
+	pub afterSchemaVersion: I64
+	pub effectsAvailable: Bool
+	pub entries: List[DiffEntry]
+}
+
+def BehaviorDiffReport {
+	/// Counts `Breaking` public API or compatibility entries.
+	pub fun BreakingCount(self) -> I64 {
+		var n: I64 = 0
+		for e in self.entries {
+			match e.severity {
+				.Breaking => {
+					n += 1
+				}
+				_ => {}
+			}
+		}
+		n
+	}
+
+	/// Counts `Risk` behavior boundary or safety/security expansion entries.
+	pub fun RiskCount(self) -> I64 {
+		var n: I64 = 0
+		for e in self.entries {
+			match e.severity {
+				.Risk => {
+					n += 1
+				}
+				_ => {}
+			}
+		}
+		n
+	}
+
+	/// Counts `Additive` non-breaking public API additions.
+	pub fun AdditiveCount(self) -> I64 {
+		var n: I64 = 0
+		for e in self.entries {
+			match e.severity {
+				.Additive => {
+					n += 1
+				}
+				_ => {}
+			}
+		}
+		n
+	}
+
+	/// Counts `Info` informational entries.
+	pub fun InfoCount(self) -> I64 {
+		var n: I64 = 0
+		for e in self.entries {
+			match e.severity {
+				.Info => {
+					n += 1
+				}
+				_ => {}
+			}
+		}
+		n
+	}
+
+	/// Returns `true` when neither `Breaking` nor `Risk` entries were detected.
+	pub fun Passed(self) -> Bool {
+		self.BreakingCount() == 0 && self.RiskCount() == 0
+	}
+}

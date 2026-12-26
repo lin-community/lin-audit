@@ -1,4 +1,4 @@
-# Lin Programming Language — LLM Reference (lin 0.21.0)
+# Lin Programming Language — LLM Reference (lin 0.21.3)
 
 > Auto-generated directly from the compiler's embedded prelude SSOT and source ASTs (`lin doc --format llms`).
 
@@ -13,8 +13,25 @@
 - **Attributes & Testing**: `@Test fun TestFoo(t: ^testing.Test)`, `@Bench fun BenchFoo(b: ^testing.Bench)`, `@Derive(.Ord, .ToString)`, `@When(BuildTarget.OS == .Windows)`, `@file:When(...)`, `@Embed("file")`, `@Extern("sym", abi: "c")`.
 - **Machine-Readable CLI**: `lin check --format json`, `lin build --format json`, `lin test --format json`, `lin inspect --format json`, `lin targets --format json`, `lin doc --format llms`, `lin mcp`.
 
-## Module `src`
-Terminal, JSON, and SARIF 2.1.0 report formatters for `lin-audit`.
+## Module `lin_audit`
+Semantic API and behavior boundary diff engine over `lin inspect --format json`
+- `pub fun DiffInspectJson(beforeJson: String, afterJson: String) -> Result[BehaviorDiffReport,DiffError]` — Compares two `lin inspect --format json` snapshots for root-package public API
+- `pub fun DiffAuditJson(beforeJson: String, afterJson: String) -> Result[BehaviorDiffReport,DiffError]` — Compares two `lin-audit --json` reports, surfacing newly introduced safety/security
+- `pub fun MergeBehaviorDiffs(a: BehaviorDiffReport, b: BehaviorDiffReport) -> BehaviorDiffReport` — Merges two `BehaviorDiffReport` instances (for example, `inspect` + `audit` diffs).
+- `pub fun FormatDiffTerminal(report: BehaviorDiffReport, noColor: Bool) -> String` — Formats a `BehaviorDiffReport` as a rounded-box terminal report.
+- `pub fun FormatDiffJson(report: BehaviorDiffReport) -> String` — Formats a `BehaviorDiffReport` as a compact deterministic JSON object.
+- `pub enum DiffError { InvalidJson(String) UnsupportedSchema(String) Io(String) }` — Structured error returned by `DiffInspectJson` and `DiffAuditJson`.
+- `pub fun DiffError.ToString(self) -> String` — Formats the diff error as a human-readable diagnostic string.
+- `pub enum ChangeSeverity { Breaking Risk Additive Info }` — Classification of a detected API or behavior boundary change.
+- `pub fun ChangeSeverity.AsString(self) -> String` — Returns the canonical lowercase label (`"breaking"`, `"risk"`, `"additive"`, `"info"`).
+- `pub fun ChangeSeverity.Badge(self) -> String` — Returns a fixed 5-character uppercase badge for terminal output alignment.
+- `pub struct DiffEntry { pub category: String pub severity: ChangeSeverity pub symbol: String pub summary: String pub before: String pub after: String }` — A single semantic API, attribute, capability import, effect, or audit delta.
+- `pub struct BehaviorDiffReport { pub beforeSchemaVersion: I64 pub afterSchemaVersion: I64 pub effectsAvailable: Bool pub entries: List[DiffEntry] }` — Aggregated semantic API and behavior diff report.
+- `pub fun BehaviorDiffReport.BreakingCount(self) -> I64` — Counts `Breaking` public API or compatibility entries.
+- `pub fun BehaviorDiffReport.RiskCount(self) -> I64` — Counts `Risk` behavior boundary or safety/security expansion entries.
+- `pub fun BehaviorDiffReport.AdditiveCount(self) -> I64` — Counts `Additive` non-breaking public API additions.
+- `pub fun BehaviorDiffReport.InfoCount(self) -> I64` — Counts `Info` informational entries.
+- `pub fun BehaviorDiffReport.Passed(self) -> Bool` — Returns `true` when neither `Breaking` nor `Risk` entries were detected.
 - `pub fun FormatTerminal(report: AuditReport, noColor: Bool) -> String` — Formats an `AuditReport` as a rounded-box terminal report.
 - `pub fun FormatJson(report: AuditReport) -> String` — Formats an `AuditReport` as a compact JSON object.
 - `pub fun FormatSarif(report: AuditReport) -> String` — Formats an `AuditReport` as a valid SARIF 2.1.0 JSON document suitable for GitHub Code Scanning.
@@ -31,7 +48,9 @@ Terminal, JSON, and SARIF 2.1.0 report formatters for `lin-audit`.
 - `pub fun Severity.Badge(self) -> String` — Returns a fixed 5-character uppercase badge for aligned terminal output.
 - `pub fun Severity.Equals(self, other: Severity) -> Bool` — Returns `true` when two severities are equal.
 - `pub struct Finding { pub ruleId: String pub severity: Severity pub file: String pub line: I64 pub message: String }` — A single diagnostic finding produced by `lin-audit`.
-- `pub struct AuditOptions { pub maxFileLines: I64 pub maxTestLines: I64 pub allowUnsafe: Bool pub allowFfi: Bool pub checkC1ToC20: Bool }` — Configuration options controlling which checks and limits apply during an audit.
+- `pub enum AuditError { EmptyRootDir NotFound(String) NotADirectory(String) MaxDepthExceeded(String) Io(String) }` — Structured error returned by `AuditWorkspace`.
+- `pub fun AuditError.ToString(self) -> String` — Formats the error as a human-readable diagnostic message.
+- `pub struct AuditOptions { pub maxFileLines: I64 pub maxTestLines: I64 pub allowUnsafe: Bool pub allowFfi: Bool pub checkC1ToC20: Bool pub isBinaryPackage: Bool pub checkLin005: Bool }` — Configuration options controlling which checks and limits apply during an audit.
 - `pub struct AuditReport { pub filesScanned: I64 pub findings: List[Finding] }` — Aggregated result of auditing a workspace directory.
 - `pub fun AuditReport.ErrorCount(self) -> I64` — Counts findings with `Severity.Error`.
 - `pub fun AuditReport.WarnCount(self) -> I64` — Counts findings with `Severity.Warn`.
@@ -42,7 +61,5 @@ Terminal, JSON, and SARIF 2.1.0 report formatters for `lin-audit`.
 - `pub fun NormalizeRelPath(p: String) -> String` — Normalizes path separators to `/` for cross-platform consistent finding paths.
 - `pub fun IsTestFile(path: String) -> Bool` — Returns `true` when `path` is considered a test source file (`*_test.lin`).
 - `pub fun IsTestOrBenchFile(path: String) -> Bool` — Returns `true` when `path` is a test or benchmark source file (`*_test.lin` or `*_bench.lin`).
-- `pub enum AuditError { EmptyRootDir NotFound(String) NotADirectory(String) MaxDepthExceeded(String) Io(String) }` — Structured error returned by `AuditWorkspace`.
-- `pub fun AuditError.ToString(self) -> String` — Formats the error as a human-readable diagnostic message.
 - `pub fun AuditWorkspace(rootDir: String, opts: AuditOptions) -> Result[AuditReport,AuditError]` — Recursively audits `rootDir` according to `opts` and returns an `AuditReport`.
 

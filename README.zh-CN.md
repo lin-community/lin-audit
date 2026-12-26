@@ -50,11 +50,23 @@ pub fun RunAudit(rootDir: String) {
 
 命令行入口位于 [`cmd/lin-audit/main.lin`](cmd/lin-audit/main.lin)（已声明为 `[[bin]]`，遵循 C14 与库 `src/` 隔离）。
 
+### 语义 API 与行为边界 Diff（`lin-audit diff`）
+
+对比前后两次 `lin inspect --format json` 快照（可选叠加 `lin-audit --json` 审计报告），自动识别破坏性公开 API 变更、安全约束移除（`@NoGC`/`@NoAlloc`/`@NoBlocking`/`@Pure`）、新增能力导入（`std.ffi`/`std.net`/`std.http`/`std.process`/`std.os`/`std.fs`/`std.tls`）、新增 FFI 属性（`@Extern`/`@Link`），并前向兼容 `schemaVersion >= 2` 的函数级 `effects` 扩展：
+
+```sh
+lin inspect . --format json > after-inspect.json
+lin-audit diff --before-inspect before-inspect.json --after-inspect after-inspect.json \
+  --fail-on-breaking --fail-on-risk
+```
+
+支持追加 `--before-audit <a.json> --after-audit <b.json>` 合并静态审计增量，以及 `--json` 输出供 CI / AI Agent 消费。
+
 ## 公开 API
 
 - `Severity`：`Info`、`Warn`、`Error`（提供 `AsString()`、`SarifLevel()`、`Badge()`、`Equals(other)`）
 - `Finding`：`{ ruleId: String; severity: Severity; file: String; line: I64; message: String }`
-- `AuditOptions`：`{ maxFileLines: I64 = 600; maxTestLines: I64 = 800; allowUnsafe: Bool = false; allowFfi: Bool = false; checkC1ToC20: Bool = true }`
+- `AuditOptions`：`{ maxFileLines: I64 = 600; maxTestLines: I64 = 1200; allowUnsafe: Bool = false; allowFfi: Bool = false; checkC1ToC20: Bool = true }`
 - `AuditReport`：`{ filesScanned: I64; findings: List[Finding] }`（提供 `ErrorCount()`、`WarnCount()`、`InfoCount()`、`Passed()`）
 - `AuditError`：`EmptyRootDir`、`NotFound(String)`、`NotADirectory(String)`、`MaxDepthExceeded(String)`、`Io(String)`（提供 `ToString()`）
 - `AuditWorkspace(rootDir: String, opts: AuditOptions) -> AuditReport ! AuditError`
@@ -63,6 +75,12 @@ pub fun RunAudit(rootDir: String) {
 - `FormatSarif(report: AuditReport) -> String`
 - `RuleCatalog() -> List[RuleMeta]`
 - `AuditManifestText` / `AuditLockfileText` / `AuditFileEncoding` / `AuditLinSourceText` / `CheckUtf8BomCrlf`
+- `DiffError` / `ChangeSeverity` / `DiffEntry` / `BehaviorDiffReport`（提供 `BreakingCount()`、`RiskCount()`、`AdditiveCount()`、`InfoCount()`、`Passed()`）
+- `DiffInspectJson(beforeJson: String, afterJson: String) -> BehaviorDiffReport ! DiffError`
+- `DiffAuditJson(beforeJson: String, afterJson: String) -> BehaviorDiffReport ! DiffError`
+- `MergeBehaviorDiffs(a: BehaviorDiffReport, b: BehaviorDiffReport) -> BehaviorDiffReport`
+- `FormatDiffTerminal(report: BehaviorDiffReport, noColor: Bool) -> String`
+- `FormatDiffJson(report: BehaviorDiffReport) -> String`
 
 ## 内置规则（22 条）
 
@@ -107,7 +125,7 @@ pub fun RunAudit(rootDir: String) {
 - 基于行扫描与注释/字符串掩码的轻量词法分析器，而非完整编译器 AST 解析；极复杂的跨行 `match` / `spawn` 建议结合人工复核。
 - 遍历工作区时自动跳过符号链接以及 `.git`、`.lin`、`node_modules`、`target` 目录。
 - `cmd/lin-audit/main.lin` 已通过 `[[bin]]` 暴露，可直接通过 `lin install lin-community/lin-audit` 或 `lin build cmd/lin-audit` 构建。
-- 最低兼容 Lin `>=0.21.0`（于 `0.21.0` 验证）。
+- 最低兼容 Lin `>=0.21.0`（已于 `0.21.0` 与 `0.21.3` 双版本验证）。
 
 ## 相关链接
 
