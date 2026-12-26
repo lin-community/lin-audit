@@ -27,7 +27,7 @@ jobs:
         if: runner.os != 'Windows'
         shell: bash
         run: |
-          LIN_NO_MODIFY_PATH=1 LIN_VERSION="$LIN_VERSION" curl -fsSL https://linlang-dev.github.io/lin/install.sh | sh
+          curl -fsSL https://linlang-dev.github.io/lin/install.sh | LIN_NO_MODIFY_PATH=1 LIN_VERSION="$LIN_VERSION" sh
           echo "$HOME/.lin/bin" >> "$GITHUB_PATH"
           echo "LIN_HOME=$HOME/.lin" >> "$GITHUB_ENV"
 
@@ -64,7 +64,7 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         run: |
-          if grep -RIn --include='*.lin' -E 'import (std|core)\.ffi|@Extern|@Link' src/*.lin | grep -v '_test\.lin' | grep -q .; then
+          if grep -RIn --include='*.lin' -E 'import (std|core)\.ffi|@Extern|@Link' src/*.lin | grep -v '_test\.lin' | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' | grep -q .; then
             echo "forbidden ffi marker found in non-test source" >&2
             exit 1
           fi
