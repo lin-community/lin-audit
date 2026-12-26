@@ -68,7 +68,7 @@ jobs:
             echo "forbidden ffi marker found in non-test source" >&2
             exit 1
           fi
-          if grep -rnE '(/Use[r]s/|/ho[m]e/|mogu[d]/lin|pa[t]h\s*=)' . --exclude-dir=.git --exclude-dir=.lin --exclude-dir=.github; then
+          if grep -rnE '(/Use[r]s/|/ho[m]e/|mogu[d]/lin|pa[t]h\s*=[^=])' . --exclude-dir=.git --exclude-dir=.lin --exclude-dir=.github; then
             echo "forbidden local path, legacy URL, or path dependency found" >&2
             exit 1
           fi
