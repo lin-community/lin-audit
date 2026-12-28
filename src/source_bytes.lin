@@ -1,5 +1,8 @@
 //! Byte-level encoding hygiene and slice scanning helpers for source auditing.
 
+import core.bits
+import core.simd
+
 /// Summary of UTF-8 BOM and CRLF line-ending inspection for a raw file buffer.
 pub struct EncodingCheckResult {
 	pub hasBom: Bool
@@ -15,9 +18,48 @@ pub fun CheckUtf8BomCrlf(data: Slice[U8]) -> EncodingCheckResult {
 	var crlfLine: I64 = 0
 	var line: I64 = 1
 	var i: I64 = if hasBom { 3 } else { 0 }
+	if n - i >= 16 {
+		// SAFETY: loop checks overflow-safe `n - i >= 16` before loading 16B via `U8x16.Load`.
+		fixed (data) {
+			unsafe {
+				let p = data.AsPtr()
+				let crVec = simd.U8x16.Splat(b'\r')
+				let lfVec = simd.U8x16.Splat(b'\n')
+				for n - i >= 16 {
+					let v = simd.U8x16.Load(p + i)
+					let crMask = v.EqMask(crVec)
+					let lfMask = v.EqMask(lfVec)
+					if crMask == 0u32 {
+						if lfMask != 0u32 {
+							line += bits.CountOnes32(lfMask)
+						}
+						i += 16
+						continue
+					}
+					// Chunk contains `\r`: scan byte-by-byte across this 16B window for exact CRLF line numbers.
+					let chunkEnd = i + 16
+					for i < chunkEnd {
+						let b = p[i]
+						if b == b'\r' && n - i >= 2 && p[i + 1] == b'\n' {
+							if crlfLine == 0 {
+								crlfLine = line
+							}
+							line += 1
+							i += 2
+							continue
+						}
+						if b == b'\n' {
+							line += 1
+						}
+						i += 1
+					}
+				}
+			}
+		}
+	}
 	for i < n {
 		let b = data[i]
-		if b == b'\r' && i + 1 < n && data[i + 1] == b'\n' {
+		if b == b'\r' && n - i >= 2 && data[i + 1] == b'\n' {
 			if crlfLine == 0 {
 				crlfLine = line
 			}

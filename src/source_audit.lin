@@ -128,6 +128,9 @@ fun CheckLineLeaksBytes(
 	legacyRepo: Slice[U8],
 	findings: List[Finding],
 ) {
+	if !BytesContainsByte(rawLine, b'/') {
+		return
+	}
 	if BytesContains(rawLine, macPrefix) || BytesContains(rawLine, linuxPrefix) {
 		findings.Push(Finding{
 			ruleId: "HYGIENE004"
@@ -231,16 +234,18 @@ pub fun AuditLinSourceText(relPath: String, src: String, opts: AuditOptions, fin
 	let attrExtStr = "@Ext" + "ern"
 	let attrLnkStr = "@Li" + "nk"
 	let unsafeKwStr = "un" + "safe"
-	let i64ToStrStr = "I64To" + "String"
 	let pubMainStr = "pub fun " + "Main"
 	let arrTokStr = ": Arr" + "ay["
 	let eqArrTokStr = ":Arr" + "ay["
 	let beginKeyStr = "-----" + "BEGIN "
 	let endKeyStr = "PRIVATE " + "KEY-----"
 	let ghpTokStr = "gh" + "p_"
+	let ghPatTokStr = "github_" + "pat_"
+	let glPatTokStr = "glp" + "at-"
 	let awsTokStr = "AK" + "IA"
 	let skLiveTokStr = "sk-" + "live-"
 	let skProjTokStr = "sk-" + "proj-"
+	let safetyTok = "SAFETY:".Bytes()
 
 	let macPrefix = macPrefixStr.Bytes()
 	let linuxPrefix = linuxPrefixStr.Bytes()
@@ -250,27 +255,23 @@ pub fun AuditLinSourceText(relPath: String, src: String, opts: AuditOptions, fin
 	let attrExt = attrExtStr.Bytes()
 	let attrLnk = attrLnkStr.Bytes()
 	let unsafeKw = unsafeKwStr.Bytes()
-	let i64ToStr = i64ToStrStr.Bytes()
 	let pubMain = pubMainStr.Bytes()
 	let arrTok = arrTokStr.Bytes()
 	let eqArrTok = eqArrTokStr.Bytes()
 	let beginKeyTok = beginKeyStr.Bytes()
 	let endKeyTok = endKeyStr.Bytes()
 	let ghpTok = ghpTokStr.Bytes()
+	let ghPatTok = ghPatTokStr.Bytes()
+	let glPatTok = glPatTokStr.Bytes()
 	let awsTok = awsTokStr.Bytes()
 	let skLiveTok = skLiveTokStr.Bytes()
 	let skProjTok = skProjTokStr.Bytes()
-	let matchKw = "match".Bytes()
-	let spawnKw = "spawn".Bytes()
-	let returnKw = "return".Bytes()
 
 	var mask = MaskState{ inBlockComment: false; inString: false; inChar: false }
 	let scratch: List[U8] = []
 	let litScratch: List[U8] = []
 	var safetyWin = SafetyWindow{ prev1: false; prev2: false; prev3: false }
 	var braceDepth: I64 = 0
-	let matchDepths: List[I64] = []
-	let spawnDepths: List[I64] = []
 
 	let srcBytes = src.Bytes()
 	let n = srcBytes.Len()
@@ -287,18 +288,20 @@ pub fun AuditLinSourceText(relPath: String, src: String, opts: AuditOptions, fin
 			CheckLineLeaksBytes(relPath, rawLine, lineNum, macPrefix, linuxPrefix, legacyRepo, findings)
 
 			let lineStartMask = mask
-			let lineHasSafety = if !isTestOrBench {
+			let lineHasSafety = if !isTestOrBench && BytesContains(rawLine, safetyTok) {
 				LineHasSafetyCommentBytes(rawLine, lineStartMask)
 			} else {
 				false
 			}
-			if !isTestOrBench {
+			if !isTestOrBench && (lineStartMask.inString || BytesContainsByte(rawLine, b'"')) {
 				let litBytes = ExtractStringLiteralsBytes(rawLine, lineStartMask, litScratch)
 				let secretKind = DetectSecretInLiterals(
 					litBytes,
 					beginKeyTok,
 					endKeyTok,
 					ghpTok,
+					ghPatTok,
+					glPatTok,
 					awsTok,
 					skLiveTok,
 					skProjTok,
@@ -315,11 +318,12 @@ pub fun AuditLinSourceText(relPath: String, src: String, opts: AuditOptions, fin
 			}
 
 			let code = StripCommentsAndStringsBytes(rawLine, var mask, scratch)
-			let hasOpenBrace = BytesContainsByte(code, b'{')
 
 			if !opts.allowFfi && !isTest {
-				if BytesContains(code, stdFfi) || BytesContains(code, coreFfi) ||
-						BytesContains(code, attrExt) || BytesContains(code, attrLnk) {
+				let hasDot = BytesContainsByte(code, b'.')
+				let hasAt = BytesContainsByte(code, b'@')
+				if (hasDot && (BytesContains(code, stdFfi) || BytesContains(code, coreFfi))) ||
+						(hasAt && (BytesContains(code, attrExt) || BytesContains(code, attrLnk))) {
 					findings.Push(Finding{
 						ruleId: "SAFE001"
 						severity: .Error
@@ -330,7 +334,12 @@ pub fun AuditLinSourceText(relPath: String, src: String, opts: AuditOptions, fin
 				}
 			}
 
-			let hasUnsafeWord = BytesContainsWord(code, unsafeKw)
+			let needUnsafeScan = !opts.allowUnsafe || !isTestOrBench
+			let hasUnsafeWord = if needUnsafeScan {
+				BytesContainsWord(code, unsafeKw)
+			} else {
+				false
+			}
 			if !opts.allowUnsafe && hasUnsafeWord {
 				findings.Push(Finding{
 					ruleId: "SAFE002"
@@ -351,7 +360,7 @@ pub fun AuditLinSourceText(relPath: String, src: String, opts: AuditOptions, fin
 				})
 			}
 
-			if !isTestOrBench && HasBareStringErrorReturn(code) {
+			if !isTestOrBench && BytesContainsByte(code, b'!') && HasBareStringErrorReturn(code) {
 				findings.Push(Finding{
 					ruleId: "API001"
 					severity: .Warn
@@ -362,16 +371,6 @@ pub fun AuditLinSourceText(relPath: String, src: String, opts: AuditOptions, fin
 			}
 
 			if opts.checkC1ToC20 {
-				if BytesContainsWord(code, i64ToStr) {
-					findings.Push(Finding{
-						ruleId: "LIN001"
-						severity: .Warn
-						file: relPath
-						line: lineNum
-						message: "deprecated " + i64ToStrStr + " call; use x.ToString() instead (C15)"
-					})
-				}
-
 				if braceDepth == 0 && HasConstArrayDeclBytes(code, arrTok, eqArrTok) {
 					findings.Push(Finding{
 						ruleId: "LIN002"
@@ -382,7 +381,8 @@ pub fun AuditLinSourceText(relPath: String, src: String, opts: AuditOptions, fin
 					})
 				}
 
-				if inLibSrc && !isTest && !opts.isBinaryPackage && HasEmptyPubMainBytes(code, pubMain) {
+				if inLibSrc && !isTest && !opts.isBinaryPackage &&
+						BytesContainsByte(code, b'(') && HasEmptyPubMainBytes(code, pubMain) {
 					findings.Push(Finding{
 						ruleId: "LIN003"
 						severity: .Error
@@ -391,45 +391,11 @@ pub fun AuditLinSourceText(relPath: String, src: String, opts: AuditOptions, fin
 						message: "library src/ must not define " + pubMainStr + "() (C14)"
 					})
 				}
-
-				if hasOpenBrace && BytesContainsWord(code, matchKw) {
-					matchDepths.Push(braceDepth + 1)
-				}
-				if matchDepths.Len() > 0 && BytesHasBareForAfterFatArrow(code) {
-					findings.Push(Finding{
-						ruleId: "LIN004"
-						severity: .Error
-						file: relPath
-						line: lineNum
-						message: "bare for loop after => in match arm; wrap in braces { for ... } (ISSUE-071)"
-					})
-				}
-
-				if opts.checkLin005 {
-					if hasOpenBrace && BytesContainsWord(code, spawnKw) {
-						spawnDepths.Push(braceDepth + 1)
-					}
-					if spawnDepths.Len() > 0 && BytesContainsWord(code, returnKw) {
-						findings.Push(Finding{
-							ruleId: "LIN005"
-							severity: .Warn
-							file: relPath
-							line: lineNum
-							message: "early return inside spawn block may drop return value (C2 / ISSUE-057)"
-						})
-					}
-				}
 			}
 
 			braceDepth += CountBraceDeltaBytes(code)
 			if braceDepth < 0 {
 				braceDepth = 0
-			}
-			for matchDepths.Len() > 0 && braceDepth < matchDepths[matchDepths.Len() - 1] {
-				_ = matchDepths.Pop()
-			}
-			for spawnDepths.Len() > 0 && braceDepth < spawnDepths[spawnDepths.Len() - 1] {
-				_ = spawnDepths.Pop()
 			}
 
 			if !isTestOrBench && BytesTrim(rawLine).Len() > 0 {

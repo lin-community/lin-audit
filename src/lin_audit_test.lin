@@ -147,8 +147,13 @@ fun TestConcurrentAuditWorkspaceRace(t: ^testing.Test) {
 	WriteFileChecked(t, path.Path.New(cleanDir).Join("lin.lock").AsString(), CleanLockfile())
 	WriteFileChecked(t, path.Path.New(cleanSrc).Join("lib.lin").AsString(), CleanLibSource())
 
-	let badCode = "const TBL: Arr" + "ay[U8, 2] = [1u8, 2u8]\npub fun " + "Main() {\n\tlet _ = I64To" +
-		"String(42)\n}\n"
+	let badCode = "const TBL: Arr" + "ay[U8, 2] = [1u8, 2u8]\npub fun " + """
+		Main() {
+			let _ = 42
+		}
+		pub fun BadErr() -> Unit ! String { .Ok(.()) }
+
+		"""
 	WriteFileChecked(t, path.Path.New(dirtyDir).Join("lin.toml").AsString(), CleanManifest())
 	WriteFileChecked(t, path.Path.New(dirtySrc).Join("bad.lin").AsString(), badCode)
 
@@ -307,17 +312,25 @@ fun TestSourceAndHygieneRules(t: ^testing.Test) {
 		"\n",
 	)
 
+	// Default 0.5.0 behavior: SAFE001/SAFE003/HYGIENE004/LIN002/LIN003 fire;
+	// SAFE002 is opt-in (--strict-lexical-unsafe) and LIN001/LIN004/LIN005 are removed per Spec 78.
 	let findings: List[Finding] = []
 	AuditLinSourceText("src/bad.lin", badSrc, AuditOptions{}, findings)
 
 	t.Assert(HasRule(findings, "SAFE001"))
-	t.Assert(HasRule(findings, "SAFE002"))
+	t.Assert(!HasRule(findings, "SAFE002"))
+	t.Assert(HasRule(findings, "SAFE003"))
 	t.Equal(CountRule(findings, "HYGIENE004"), 3)
-	t.Assert(HasRule(findings, "LIN001"))
+	t.Assert(!HasRule(findings, "LIN001"))
 	t.Assert(HasRule(findings, "LIN002"))
 	t.Assert(HasRule(findings, "LIN003"))
-	t.Assert(HasRule(findings, "LIN004"))
-	t.Assert(HasRule(findings, "LIN005"))
+	t.Assert(!HasRule(findings, "LIN004"))
+	t.Assert(!HasRule(findings, "LIN005"))
+
+	// Opt-in strict lexical SAFE002 toggle.
+	let strictFindings: List[Finding] = []
+	AuditLinSourceText("src/bad.lin", badSrc, AuditOptions{ allowUnsafe: false }, strictFindings)
+	t.Assert(HasRule(strictFindings, "SAFE002"))
 
 	// Test allowUnsafe, allowFfi, and checkC1ToC20=false toggles.
 	let relaxed: List[Finding] = []
@@ -329,11 +342,8 @@ fun TestSourceAndHygieneRules(t: ^testing.Test) {
 	)
 	t.Assert(!HasRule(relaxed, "SAFE001"))
 	t.Assert(!HasRule(relaxed, "SAFE002"))
-	t.Assert(!HasRule(relaxed, "LIN001"))
 	t.Assert(!HasRule(relaxed, "LIN002"))
 	t.Assert(!HasRule(relaxed, "LIN003"))
-	t.Assert(!HasRule(relaxed, "LIN004"))
-	t.Assert(!HasRule(relaxed, "LIN005"))
 	t.Equal(CountRule(relaxed, "HYGIENE004"), 3)
 }
 
@@ -493,7 +503,7 @@ fun TestFormatTerminalJsonAndSarifStrict(t: ^testing.Test) {
 		}
 	}
 	t.Equal(driver.GetStr("name"), .Some("lin-audit"))
-	t.Equal(driver.GetStr("version"), .Some("0.4.0"))
+	t.Equal(driver.GetStr("version"), .Some("0.5.0"))
 	let rules = match driver.GetArr("rules") {
 		.Some(rs) => rs
 		.None => {
@@ -501,8 +511,8 @@ fun TestFormatTerminalJsonAndSarifStrict(t: ^testing.Test) {
 			return
 		}
 	}
-	t.Equal(RuleCatalog().Len(), 22)
-	t.Equal(rules.Len(), 22)
+	t.Equal(RuleCatalog().Len(), 19)
+	t.Equal(rules.Len(), 19)
 
 	let results = match run0.GetArr("results") {
 		.Some(rs) => rs
@@ -897,38 +907,41 @@ fun TestLin005SkippedForLin0210AndAbove(t: ^testing.Test) {
 }
 
 @Test
-fun TestLin005FiresForLin0202(t: ^testing.Test) {
-	let root = t.TempDir()
-	let srcDir = path.Path.New(root).Join("src").AsString()
-	EnsureDirChecked(t, srcDir)
-	let manifest = """
-		[package]
-		name = "legacy"
-		version = "0.1.0"
-		lin = ">=0.20.2"
-		description = "Legacy"
-		description_zh = "旧版"
-		license = "Apache-2.0"
-
-		"""
-	let spawnSrc = """
-		pub fun Run() -> I64 {
-			let h = spawn {
-				if true { return 1 }
-				0
-			}
-			h.Join()
+fun TestEncodingSimdBoundariesAndSec001PatPrefixes(t: ^testing.Test) {
+	// Verify SIMD CheckUtf8BomCrlf across 0/1/7/8/15/16/17/31/32/33B lengths and CRLF crossing 16B boundary.
+	let lens: List[I64] = [0, 1, 7, 8, 15, 16, 17, 31, 32, 33]
+	for n in lens {
+		let b = List[U8].WithCapacity(n)
+		var i: I64 = 0
+		for i < n {
+			b.Push(b'a')
+			i += 1
 		}
-
-		"""
-	WriteFileChecked(t, path.Path.New(root).Join("lin.toml").AsString(), manifest)
-	WriteFileChecked(t, path.Path.New(srcDir).Join("lib.lin").AsString(), spawnSrc)
-	match AuditWorkspace(root, AuditOptions{}) {
-		.Ok(rep) => {
-			t.Equal(CountRule(rep.findings, "LIN005"), 1)
-		}
-		.Err(e) => t.Fail("unexpected error: " + e.ToString())
+		let res = CheckUtf8BomCrlf(b.AsSlice())
+		t.Assert(!res.hasBom)
+		t.Equal(res.crlfLine, 0)
+		t.Equal(res.lineCount, if n == 0 { 0 } else { 1 })
 	}
+	// CRLF straddling the 16-byte SIMD chunk boundary (byte 15 = '\r', byte 16 = '\n').
+	let cross: List[U8] = []
+	var k: I64 = 0
+	for k < 15 {
+		cross.Push(b'x')
+		k += 1
+	}
+	cross.Push(b'\r')
+	cross.Push(b'\n')
+	cross.Push(b'y')
+	cross.Push(b'\n')
+	let crossRes = CheckUtf8BomCrlf(cross.AsSlice())
+	t.Equal(crossRes.crlfLine, 1)
+	t.Equal(crossRes.lineCount, 2)
+
+	// Spec 78 0.5.0: SEC001 detects github_pat_ and glpat- prefixes.
+	let patSrc = "let a = \"github_" + #"pat_11ABCDEF"\#nlet b = "glp"# + "at-xyz9876\"\n"
+	let findings: List[Finding] = []
+	AuditLinSourceText("src/secrets.lin", patSrc, AuditOptions{}, findings)
+	t.Equal(CountRule(findings, "SEC001"), 2)
 }
 
 @Test
@@ -940,7 +953,7 @@ fun TestSelfAuditZeroErrors(t: ^testing.Test) {
 			return
 		}
 	}
-	t.Equal(RuleCatalog().Len(), 22)
+	t.Equal(RuleCatalog().Len(), 19)
 	t.Equal(report.ErrorCount(), 0)
 	t.Equal(report.WarnCount(), 0)
 	t.Equal(report.InfoCount(), 0)

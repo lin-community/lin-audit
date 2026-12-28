@@ -1,0 +1,320 @@
+//! `lin-audit diff` v2: cross-commit behavioral/capability/trust diff over official
+//! `lin audit --format json` (`Lin 0.22.0+`) and `.lins.lock` contract hash lockfiles.
+
+import std.json
+import std.strings
+
+struct OfficialPkgUnsafe {
+	unsafeBlocks: I64
+	unsafeFuncs: I64
+	unsafeVars: I64
+	externs: I64
+}
+
+struct OfficialAuditSnap {
+	pkgOrder: List[String]
+	unsafeMap: Map[String, OfficialPkgUnsafe]
+	capOrder: List[String]
+	caps: Map[String, Map[String, Bool]]
+	trusts: Set[String]
+	trustOrder: List[String]
+	blockers: Set[String]
+	blockerOrder: List[String]
+	errorCount: I64
+}
+
+fun JsonIntOr(v: json.Value, key: String, fallback: I64) -> I64 {
+	match v.GetInt(key) {
+		.Some(n) => n
+		.None => fallback
+	}
+}
+
+fun JsonBoolOr(v: json.Value, key: String, fallback: Bool) -> Bool {
+	match v.GetBool(key) {
+		.Some(b) => b
+		.None => fallback
+	}
+}
+
+fun ParseOfficialAuditSnapshot(src: String) -> OfficialAuditSnap ! DiffError {
+	let root = match json.Parse(src) {
+		.Ok(v) => v
+		.Err(e) => return .Err(.InvalidJson(e.ToString()))
+	}
+	let cmd = StrOr(root, "command", "")
+	if cmd != "audit" {
+		return .Err(.UnsupportedSchema("expected official lin audit JSON with command='audit'"))
+	}
+	let pkgOrder: List[String] = []
+	let unsafeMap: Map[String, OfficialPkgUnsafe] = [:]
+	if let .Some(arr) = root.GetArr("unsafe_summary") {
+		for item in arr {
+			let pkg = StrOr(item, "pkg", "")
+			if pkg == "" {
+				continue
+			}
+			if !unsafeMap.Has(pkg) {
+				pkgOrder.Push(pkg)
+			}
+			unsafeMap.Set(pkg, OfficialPkgUnsafe{
+				unsafeBlocks: JsonIntOr(item, "unsafe_blocks", 0)
+				unsafeFuncs: JsonIntOr(item, "unsafe_funcs", 0)
+				unsafeVars: JsonIntOr(item, "unsafe_vars", 0)
+				externs: JsonIntOr(item, "externs", 0)
+			})
+		}
+	}
+
+	let capKeys: Slice[String] = ["HAS_FS", "HAS_NET", "HAS_PROCESS", "HAS_THREADS", "HAS_GC"]
+	let capOrder: List[String] = []
+	let caps: Map[String, Map[String, Bool]] = [:]
+	if let .Some(arr) = root.GetArr("capabilities") {
+		for item in arr {
+			let pkg = StrOr(item, "pkg", "")
+			if pkg == "" {
+				continue
+			}
+			if !caps.Has(pkg) {
+				capOrder.Push(pkg)
+			}
+			let m: Map[String, Bool] = [:]
+			for ck in capKeys {
+				m.Set(ck, JsonBoolOr(item, ck, false))
+			}
+			caps.Set(pkg, m)
+		}
+	}
+
+	let trusts: Set[String] = []
+	let trustOrder: List[String] = []
+	if let .Some(arr) = root.GetArr("trusts") {
+		for item in arr {
+			let key = item.Stringify()
+			if !trusts.Has(key) {
+				trusts.Add(key)
+				trustOrder.Push(key)
+			}
+		}
+	}
+
+	let blockers: Set[String] = []
+	let blockerOrder: List[String] = []
+	if let .Some(arr) = root.GetArr("no_libc_blockers") {
+		for item in arr {
+			let key = item.Stringify()
+			if !blockers.Has(key) {
+				blockers.Add(key)
+				blockerOrder.Push(key)
+			}
+		}
+	}
+
+	.Ok(OfficialAuditSnap{
+		pkgOrder: pkgOrder
+		unsafeMap: unsafeMap
+		capOrder: capOrder
+		caps: caps
+		trusts: trusts
+		trustOrder: trustOrder
+		blockers: blockers
+		blockerOrder: blockerOrder
+		errorCount: JsonIntOr(root, "errors", 0)
+	})
+}
+
+fun CompareOfficialMetric(pkg: String, metric: String, beforeVal: I64, afterVal: I64, entries: List[DiffEntry]) {
+	if afterVal > beforeVal {
+		PushDiff(
+			entries,
+			"official-audit",
+			.Risk,
+			pkg + "." + metric,
+			"official lin audit " + metric + " increased",
+			beforeVal.ToString(),
+			afterVal.ToString(),
+		)
+	} else if afterVal < beforeVal {
+		PushDiff(
+			entries,
+			"official-audit",
+			.Info,
+			pkg + "." + metric,
+			"official lin audit " + metric + " decreased",
+			beforeVal.ToString(),
+			afterVal.ToString(),
+		)
+	}
+}
+
+/// Compares two official `lin audit --format json` snapshots (`Lin 0.22.0+`),
+/// flagging unsafe/extern growth, capability expansions, `@audit.Trust` additions,
+/// and `no_libc_blockers` regressions as `Risk`, and new audit errors as `Breaking`.
+pub fun DiffOfficialAuditJson(beforeJson: String, afterJson: String) -> BehaviorDiffReport ! DiffError {
+	let before = try ParseOfficialAuditSnapshot(beforeJson)
+	let after = try ParseOfficialAuditSnapshot(afterJson)
+	let entries: List[DiffEntry] = []
+
+	if after.errorCount > before.errorCount {
+		PushDiff(
+			entries,
+			"official-audit",
+			.Breaking,
+			"errors",
+			"official lin audit error count increased",
+			before.errorCount.ToString(),
+			after.errorCount.ToString(),
+		)
+	}
+
+	for pkg in after.pkgOrder {
+		let a = match after.unsafeMap.Get(pkg) {
+			.Some(v) => v
+			.None => continue
+		}
+		let b = match before.unsafeMap.Get(pkg) {
+			.Some(v) => v
+			.None => OfficialPkgUnsafe{
+				unsafeBlocks: 0
+				unsafeFuncs: 0
+				unsafeVars: 0
+				externs: 0
+			}
+		}
+		CompareOfficialMetric(pkg, "unsafe_blocks", b.unsafeBlocks, a.unsafeBlocks, entries)
+		CompareOfficialMetric(pkg, "unsafe_funcs", b.unsafeFuncs, a.unsafeFuncs, entries)
+		CompareOfficialMetric(pkg, "unsafe_vars", b.unsafeVars, a.unsafeVars, entries)
+		CompareOfficialMetric(pkg, "externs", b.externs, a.externs, entries)
+	}
+
+	let capKeys: Slice[String] = ["HAS_FS", "HAS_NET", "HAS_PROCESS", "HAS_THREADS", "HAS_GC"]
+	for pkg in after.capOrder {
+		let aCaps = match after.caps.Get(pkg) {
+			.Some(m) => m
+			.None => continue
+		}
+		for ck in capKeys {
+			let aVal = match aCaps.Get(ck) {
+				.Some(v) => v
+				.None => false
+			}
+			let bVal = match before.caps.Get(pkg) {
+				.Some(bm) => match bm.Get(ck) {
+					.Some(v) => v
+					.None => false
+				}
+				.None => false
+			}
+			if !bVal && aVal {
+				PushDiff(
+					entries,
+					"capability",
+					.Risk,
+					pkg + "." + ck,
+					"package capability expanded to true",
+					"false",
+					"true",
+				)
+			} else if bVal && !aVal {
+				PushDiff(
+					entries,
+					"capability",
+					.Info,
+					pkg + "." + ck,
+					"package capability narrowed to false",
+					"true",
+					"false",
+				)
+			}
+		}
+	}
+
+	for tk in after.trustOrder {
+		if !before.trusts.Has(tk) {
+			PushDiff(entries, "trust", .Risk, tk, "new or modified @audit.Trust exemption added", "", tk)
+		}
+	}
+	for tk in before.trustOrder {
+		if !after.trusts.Has(tk) {
+			PushDiff(entries, "trust", .Info, tk, "@audit.Trust exemption removed", tk, "")
+		}
+	}
+
+	for bk in after.blockerOrder {
+		if !before.blockers.Has(bk) {
+			PushDiff(entries, "no-libc", .Risk, bk, "new no_libc_blocker introduced", "", bk)
+		}
+	}
+	for bk in before.blockerOrder {
+		if !after.blockers.Has(bk) {
+			PushDiff(entries, "no-libc", .Info, bk, "no_libc_blocker resolved", bk, "")
+		}
+	}
+
+	.Ok(BehaviorDiffReport{
+		beforeSchemaVersion: 2
+		afterSchemaVersion: 2
+		effectsAvailable: true
+		entries: entries
+	})
+}
+
+fun ParseLinsLockLines(text: String) -> Map[String, String] {
+	let out: Map[String, String] = [:]
+	for raw in text.Split("\n") {
+		let line = raw.Trim()
+		if line.Len() == 0 || line.StartsWith("#") {
+			continue
+		}
+		match line.IndexOf("=") {
+			.Some(idx) => {
+				let k = line.Slice(0, idx).Trim()
+				let v = line.Slice(idx + 1, line.Len()).Trim()
+				if k.Len() > 0 {
+					out.Set(k, v)
+				}
+			}
+			.None => {
+				out.Set(line, line)
+			}
+		}
+	}
+	out
+}
+
+/// Compares two `.lins.lock` contract hash lockfiles, flagging modified or removed
+/// contract hashes as `Breaking` and newly locked contracts as `Additive`.
+pub fun DiffLinsLock(beforeLock: String, afterLock: String) -> BehaviorDiffReport {
+	let bMap = ParseLinsLockLines(beforeLock)
+	let aMap = ParseLinsLockLines(afterLock)
+	let entries: List[DiffEntry] = []
+
+	let bKeys = bMap.Keys()
+	bKeys.Sort()
+	for k in bKeys {
+		let bv = bMap.Get(k) ?? ""
+		match aMap.Get(k) {
+			.None => PushDiff(entries, "lins-lock", .Breaking, k, ".lins.lock contract hash removed", bv, "")
+			.Some(av) => {
+				if av != bv {
+					PushDiff(entries, "lins-lock", .Breaking, k, ".lins.lock contract hash modified", bv, av)
+				}
+			}
+		}
+	}
+	let aKeys = aMap.Keys()
+	aKeys.Sort()
+	for k in aKeys {
+		if !bMap.Has(k) {
+			let av = aMap.Get(k) ?? ""
+			PushDiff(entries, "lins-lock", .Additive, k, ".lins.lock contract hash added", "", av)
+		}
+	}
+
+	BehaviorDiffReport{
+		beforeSchemaVersion: 2
+		afterSchemaVersion: 2
+		effectsAvailable: true
+		entries: entries
+	}
+}

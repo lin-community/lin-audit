@@ -1,6 +1,6 @@
 [package]
 name = "lin-audit"
-version = "0.4.1"
+version = "0.5.0"
 entry = "src"
 lin = ">=0.22.0"
 description = "Pure-Lin workspace linter, dependency auditor, and C1-C20 hygiene checker with Terminal, JSON, and SARIF 2.1.0 reporters."

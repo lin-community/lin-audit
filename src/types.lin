@@ -76,11 +76,11 @@ def AuditError: ToString {
 pub struct AuditOptions {
 	pub maxFileLines: I64 = 600
 	pub maxTestLines: I64 = 1200
-	pub allowUnsafe: Bool = false
+	pub allowUnsafe: Bool = true
 	pub allowFfi: Bool = false
 	pub checkC1ToC20: Bool = true
 	pub isBinaryPackage: Bool = false
-	pub checkLin005: Bool = true
+	pub checkLin005: Bool = false
 }
 
 /// Aggregated result of auditing a workspace directory.
@@ -252,12 +252,6 @@ pub fun RuleCatalog() -> List[RuleMeta] {
 		defaultSeverity: .Warn
 	})
 	rules.Push(RuleMeta{
-		id: "LIN001"
-		name: "DeprecatedI64ToString"
-		shortDescription: "Deprecated I64ToString call; prefer x.ToString() (C15)."
-		defaultSeverity: .Warn
-	})
-	rules.Push(RuleMeta{
 		id: "LIN002"
 		name: "TopLevelConstArray"
 		shortDescription: "Top-level const Array declaration; prefer .rodata Slice[T] (C3)."
@@ -268,18 +262,6 @@ pub fun RuleCatalog() -> List[RuleMeta] {
 		name: "PubMainInLibrarySrc"
 		shortDescription: "pub fun Main() defined inside library src/ directory (C14)."
 		defaultSeverity: .Error
-	})
-	rules.Push(RuleMeta{
-		id: "LIN004"
-		name: "BareForInMatchArm"
-		shortDescription: "Bare for loop directly after => in match arm; wrap in braces (ISSUE-071)."
-		defaultSeverity: .Error
-	})
-	rules.Push(RuleMeta{
-		id: "LIN005"
-		name: "EarlyReturnInSpawn"
-		shortDescription: "Early return inside spawn block may drop the return value (C2 / ISSUE-057)."
-		defaultSeverity: .Warn
 	})
 	rules
 }

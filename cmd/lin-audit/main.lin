@@ -26,6 +26,10 @@ fun RunDiffSubcommand(args: List[String]) {
 	var afterInspect = ""
 	var beforeAudit = ""
 	var afterAudit = ""
+	var beforeOfficial = ""
+	var afterOfficial = ""
+	var beforeLinsLock = ""
+	var afterLinsLock = ""
 	var formatJson = false
 	var noColor = HasNoColorEnv()
 	var failOnBreaking = false
@@ -46,6 +50,18 @@ fun RunDiffSubcommand(args: List[String]) {
 		} else if arg == "--after-audit" && i + 1 < args.Len() {
 			i += 1
 			afterAudit = args[i]
+		} else if arg == "--before-official-audit" && i + 1 < args.Len() {
+			i += 1
+			beforeOfficial = args[i]
+		} else if arg == "--after-official-audit" && i + 1 < args.Len() {
+			i += 1
+			afterOfficial = args[i]
+		} else if arg == "--before-lins-lock" && i + 1 < args.Len() {
+			i += 1
+			beforeLinsLock = args[i]
+		} else if arg == "--after-lins-lock" && i + 1 < args.Len() {
+			i += 1
+			afterLinsLock = args[i]
 		} else if arg == "--json" {
 			formatJson = true
 		} else if arg == "--no-color" {
@@ -55,7 +71,7 @@ fun RunDiffSubcommand(args: List[String]) {
 		} else if arg == "--fail-on-risk" {
 			failOnRisk = true
 		} else if arg == "--help" || arg == "-h" {
-			os.WriteStdout("usage: lin-audit diff --before-inspect <a.json> --after-inspect <b.json> [--before-audit <a.json> --after-audit <b.json>] [--json] [--no-color] [--fail-on-breaking] [--fail-on-risk]\n")
+			os.WriteStdout("usage: lin-audit diff [--before-official-audit <a.json> --after-official-audit <b.json>] [--before-inspect <a.json> --after-inspect <b.json>] [--before-audit <a.json> --after-audit <b.json>] [--before-lins-lock <a.lock> --after-lins-lock <b.lock>] [--json] [--no-color] [--fail-on-breaking] [--fail-on-risk]\n")
 			return
 		} else {
 			os.WriteStderr("error: unknown diff argument: " + arg + "\n")
@@ -66,8 +82,10 @@ fun RunDiffSubcommand(args: List[String]) {
 
 	let hasInspect = beforeInspect != "" || afterInspect != ""
 	let hasAudit = beforeAudit != "" || afterAudit != ""
-	if !hasInspect && !hasAudit {
-		os.WriteStderr("error: provide --before-inspect/--after-inspect and/or --before-audit/--after-audit\n")
+	let hasOfficial = beforeOfficial != "" || afterOfficial != ""
+	let hasLinsLock = beforeLinsLock != "" || afterLinsLock != ""
+	if !hasInspect && !hasAudit && !hasOfficial && !hasLinsLock {
+		os.WriteStderr("error: provide --before-official-audit/--after-official-audit, --before-inspect/--after-inspect, --before-audit/--after-audit, or --before-lins-lock/--after-lins-lock\n")
 		os.Exit(2)
 	}
 	if hasInspect && (beforeInspect == "" || afterInspect == "") {
@@ -76,6 +94,14 @@ fun RunDiffSubcommand(args: List[String]) {
 	}
 	if hasAudit && (beforeAudit == "" || afterAudit == "") {
 		os.WriteStderr("error: both --before-audit and --after-audit are required\n")
+		os.Exit(2)
+	}
+	if hasOfficial && (beforeOfficial == "" || afterOfficial == "") {
+		os.WriteStderr("error: both --before-official-audit and --after-official-audit are required\n")
+		os.Exit(2)
+	}
+	if hasLinsLock && (beforeLinsLock == "" || afterLinsLock == "") {
+		os.WriteStderr("error: both --before-lins-lock and --after-lins-lock are required\n")
 		os.Exit(2)
 	}
 
@@ -144,6 +170,61 @@ fun RunDiffSubcommand(args: List[String]) {
 		}
 	}
 
+	if hasOfficial {
+		let bText = match ReadTextFile(beforeOfficial) {
+			.Ok(s) => s
+			.Err(e) => {
+				os.WriteStderr("error: " + e + "\n")
+				os.Exit(2)
+			}
+		}
+		let aText = match ReadTextFile(afterOfficial) {
+			.Ok(s) => s
+			.Err(e) => {
+				os.WriteStderr("error: " + e + "\n")
+				os.Exit(2)
+			}
+		}
+		match lin_audit.DiffOfficialAuditJson(bText, aText) {
+			.Ok(r) => {
+				combined = if hasCombined {
+					lin_audit.MergeBehaviorDiffs(combined, r)
+				} else {
+					r
+				}
+				hasCombined = true
+			}
+			.Err(e) => {
+				os.WriteStderr("error: " + e.ToString() + "\n")
+				os.Exit(2)
+			}
+		}
+	}
+
+	if hasLinsLock {
+		let bText = match ReadTextFile(beforeLinsLock) {
+			.Ok(s) => s
+			.Err(e) => {
+				os.WriteStderr("error: " + e + "\n")
+				os.Exit(2)
+			}
+		}
+		let aText = match ReadTextFile(afterLinsLock) {
+			.Ok(s) => s
+			.Err(e) => {
+				os.WriteStderr("error: " + e + "\n")
+				os.Exit(2)
+			}
+		}
+		let r = lin_audit.DiffLinsLock(bText, aText)
+		combined = if hasCombined {
+			lin_audit.MergeBehaviorDiffs(combined, r)
+		} else {
+			r
+		}
+		hasCombined = true
+	}
+
 	let out = if formatJson {
 		lin_audit.FormatDiffJson(combined) + "\n"
 	} else {
@@ -165,7 +246,7 @@ pub fun Main() {
 	var target = "."
 	var format = "terminal"
 	var noColor = HasNoColorEnv()
-	var allowUnsafe = false
+	var allowUnsafe = true
 	var allowFfi = false
 
 	var i: I64 = 1
@@ -179,12 +260,14 @@ pub fun Main() {
 			noColor = true
 		} else if arg == "--allow-unsafe" {
 			allowUnsafe = true
+		} else if arg == "--strict-lexical-unsafe" {
+			allowUnsafe = false
 		} else if arg == "--allow-ffi" {
 			allowFfi = true
 		} else if arg == "--help" || arg == "-h" {
 			os.WriteStdout("""
-				usage: lin-audit [dir] [--json|--sarif] [--no-color] [--allow-unsafe] [--allow-ffi]
-				       lin-audit diff --before-inspect <a.json> --after-inspect <b.json> [--before-audit <a.json> --after-audit <b.json>] [--json] [--no-color] [--fail-on-breaking] [--fail-on-risk]
+				usage: lin-audit [dir] [--json|--sarif] [--no-color] [--strict-lexical-unsafe] [--allow-unsafe] [--allow-ffi]
+				       lin-audit diff [--before-official-audit <a.json> --after-official-audit <b.json>] [--before-inspect <a.json> --after-inspect <b.json>] [--before-audit <a.json> --after-audit <b.json>] [--before-lins-lock <a.lock> --after-lins-lock <b.lock>] [--json] [--no-color] [--fail-on-breaking] [--fail-on-risk]
 
 				""")
 			return

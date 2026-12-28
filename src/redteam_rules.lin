@@ -279,6 +279,8 @@ fun DetectSecretInLiterals(
 	beginTok: Slice[U8],
 	endTok: Slice[U8],
 	ghpTok: Slice[U8],
+	ghPatTok: Slice[U8],
+	glPatTok: Slice[U8],
 	awsTok: Slice[U8],
 	skLiveTok: Slice[U8],
 	skProjTok: Slice[U8],
@@ -288,6 +290,12 @@ fun DetectSecretInLiterals(
 	}
 	if HasPrefixedSecret(lit, ghpTok, 4, false) {
 		return "GitHub personal access token literal"
+	}
+	if HasPrefixedSecret(lit, ghPatTok, 4, false) {
+		return "GitHub fine-grained personal access token literal"
+	}
+	if HasPrefixedSecret(lit, glPatTok, 4, true) {
+		return "GitLab personal access token literal"
 	}
 	if HasAwsAccessKey(lit, awsTok) {
 		return "AWS access key ID literal"

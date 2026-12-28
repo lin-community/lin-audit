@@ -26,33 +26,27 @@ fun FindLineContaining(src: String, needle: String) -> I64 {
 	1
 }
 
-fun HasPathAssignInText(lineText: String) -> Bool {
-	let trimmed = lineText.Trim()
-	if trimmed.StartsWith("#") {
+fun HasPathAssignInBytes(rawLine: Slice[U8], pathTok: Slice[U8]) -> Bool {
+	let trimmed = BytesTrim(rawLine)
+	if trimmed.Len() == 0 || trimmed[0] == b'#' {
 		return false
 	}
-	let keyName = "pa" + "th"
-	var idx: I64 = 0
-	match trimmed.IndexOf(keyName) {
-		.Some(pos) => {
-			idx = pos
-		}
-		.None => {
-			return false
-		}
+	let idx = BytesIndexOf(trimmed, pathTok, 0)
+	if idx < 0 {
+		return false
 	}
 	if idx > 0 {
-		let prev = trimmed.ByteAt(idx - 1)
+		let prev = trimmed[idx - 1]
 		if (prev >= b'a' && prev <= b'z') || (prev >= b'A' && prev <= b'Z') ||
 				(prev >= b'0' && prev <= b'9') || prev == b'_' || prev == b'-' {
 			return false
 		}
 	}
-	var j = idx + keyName.Len()
-	for j < trimmed.Len() && (trimmed.ByteAt(j) == b' ' || trimmed.ByteAt(j) == b'\t') {
+	var j = idx + pathTok.Len()
+	for j < trimmed.Len() && (trimmed[j] == b' ' || trimmed[j] == b'\t') {
 		j += 1
 	}
-	j < trimmed.Len() && trimmed.ByteAt(j) == b'='
+	j < trimmed.Len() && trimmed[j] == b'='
 }
 
 fun HasKey(m: Map[String, toml.Value], key: String) -> Bool {
@@ -435,21 +429,29 @@ pub fun AuditLockfileText(relPath: String, src: String, findings: List[Finding])
 	}
 
 	let pathKey = "pa" + "th"
+	let pathTok = pathKey.Bytes()
 	let pathPrefix = pathKey + ":"
-	let lineArr = src.Split("\n")
+	let srcBytes = src.Bytes()
+	let sn = srcBytes.Len()
 	var ln: I64 = 1
-	for rawLine in lineArr {
-		if HasPathAssignInText(rawLine) {
-			findings.Push(Finding{
-				ruleId: "MANIFEST001"
-				severity: .Error
-				file: relPath
-				line: ln
-				message: "local path assignment residue found in lin.lock"
-			})
-			break
+	var lstart: I64 = 0
+	var li: I64 = 0
+	for li <= sn {
+		if li == sn || srcBytes[li] == b'\n' {
+			if HasPathAssignInBytes(srcBytes[lstart..li], pathTok) {
+				findings.Push(Finding{
+					ruleId: "MANIFEST001"
+					severity: .Error
+					file: relPath
+					line: ln
+					message: "local path assignment residue found in lin.lock"
+				})
+				break
+			}
+			ln += 1
+			lstart = li + 1
 		}
-		ln += 1
+		li += 1
 	}
 
 	match parsed.Get("package") {

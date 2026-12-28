@@ -156,4 +156,34 @@ fun TestDiffErrorCases(t: ^testing.Test) {
 		.Err(.UnsupportedSchema(_)) => {}
 		_ => t.Fail("expected UnsupportedSchema when findings array is missing")
 	}
+	match DiffOfficialAuditJson("{}", "{}") {
+		.Err(.UnsupportedSchema(_)) => {}
+		_ => t.Fail("expected UnsupportedSchema when command='audit' is missing")
+	}
+}
+
+@Test
+fun TestDiffOfficialAuditJsonAndLinsLockV2(t: ^testing.Test) {
+	let before = #"{"ok":true,"command":"audit","errors":0,"warnings":0,"unsafe_summary":[{"pkg":"demo","unsafe_blocks":1,"unsafe_funcs":0,"unsafe_vars":0,"externs":0}],"capabilities":[{"pkg":"demo","HAS_FS":false,"HAS_NET":false,"HAS_PROCESS":false,"HAS_THREADS":false,"HAS_GC":true}],"trusts":[],"no_libc_blockers":[]}"#
+	let after = #"{"ok":false,"command":"audit","errors":1,"warnings":0,"unsafe_summary":[{"pkg":"demo","unsafe_blocks":3,"unsafe_funcs":1,"unsafe_vars":0,"externs":1}],"capabilities":[{"pkg":"demo","HAS_FS":false,"HAS_NET":true,"HAS_PROCESS":false,"HAS_THREADS":false,"HAS_GC":true}],"trusts":[{"fn":"demo.Fast","reason":"ai bypass"}],"no_libc_blockers":[{"sym":"fopen"}]}"#
+
+	let rep = match DiffOfficialAuditJson(before, after) {
+		.Ok(r) => r
+		.Err(e) => {
+			t.Fail("DiffOfficialAuditJson failed: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(rep.BreakingCount(), 1)
+	// unsafe_blocks + unsafe_funcs + externs + HAS_NET + trust + no_libc_blocker = 6 Risk entries.
+	t.Equal(rep.RiskCount(), 6)
+	t.Assert(!rep.Passed())
+
+	let lockBefore = "spec/auth.lins = sha256:aaa111\nspec/core.lins = sha256:bbb222\n"
+	let lockAfter = "spec/auth.lins = sha256:ccc333\nspec/new.lins = sha256:ddd444\n"
+	let lockRep = DiffLinsLock(lockBefore, lockAfter)
+	// auth.lins modified + core.lins removed = 2 Breaking; new.lins added = 1 Additive.
+	t.Equal(lockRep.BreakingCount(), 2)
+	t.Equal(lockRep.AdditiveCount(), 1)
+	t.Assert(!lockRep.Passed())
 }
