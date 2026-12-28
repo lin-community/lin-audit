@@ -5,7 +5,9 @@ import std.strings
 import toml
 
 fun FindLineContaining(src: String, needle: String) -> I64 {
-	if needle.Len() == 0 { return 1 }
+	if needle.Len() == 0 {
+		return 1
+	}
 	var line: I64 = 1
 	var lineStart: I64 = 0
 	let n = src.Len()
@@ -13,7 +15,9 @@ fun FindLineContaining(src: String, needle: String) -> I64 {
 	for i <= n {
 		if i == n || src.ByteAt(i) == b'\n' {
 			let seg = String.FromBytes(src.Bytes()[lineStart..i])
-			if seg.Contains(needle) { return line }
+			if seg.Contains(needle) {
+				return line
+			}
 			line += 1
 			lineStart = i + 1
 		}
@@ -24,7 +28,9 @@ fun FindLineContaining(src: String, needle: String) -> I64 {
 
 fun HasPathAssignInText(lineText: String) -> Bool {
 	let trimmed = lineText.Trim()
-	if trimmed.StartsWith("#") { return false }
+	if trimmed.StartsWith("#") {
+		return false
+	}
 	let keyName = "pa" + "th"
 	var idx: I64 = 0
 	match trimmed.IndexOf(keyName) {
@@ -37,7 +43,8 @@ fun HasPathAssignInText(lineText: String) -> Bool {
 	}
 	if idx > 0 {
 		let prev = trimmed.ByteAt(idx - 1)
-		if prev >= b'a' && prev <= b'z' || prev >= b'A' && prev <= b'Z' || prev >= b'0' && prev <= b'9' || prev == b'_' || prev == b'-' {
+		if (prev >= b'a' && prev <= b'z') || (prev >= b'A' && prev <= b'Z') ||
+				(prev >= b'0' && prev <= b'9') || prev == b'_' || prev == b'-' {
 			return false
 		}
 	}
@@ -83,14 +90,18 @@ fun IsValidConstraint(constraint: String) -> Bool {
 	let parts = constraint.Split(",")
 	for part in parts {
 		let c = part.Trim()
-		if c == "" || c == "*" || c == "latest" { continue }
+		if c == "" || c == "*" || c == "latest" {
+			continue
+		}
 		var verPart = c
 		if c.StartsWith(">=") || c.StartsWith("<=") {
 			verPart = String.FromBytes(c.Bytes()[2..c.Len()]).Trim()
 		} else if c.StartsWith(">") || c.StartsWith("<") || c.StartsWith("=") || c.StartsWith("^") || c.StartsWith("~") {
 			verPart = String.FromBytes(c.Bytes()[1..c.Len()]).Trim()
 		}
-		if verPart == "" { return false }
+		if verPart == "" {
+			return false
+		}
 		match semver.Parse(verPart) {
 			.Ok(_) => {}
 			.Err(_) => {
@@ -120,7 +131,9 @@ fun HasZeroMinorCaret(constraint: String) -> Bool {
 		let c = part.Trim()
 		if c.StartsWith("^") {
 			let rest = String.FromBytes(c.Bytes()[1..c.Len()]).Trim()
-			if rest == "0" || rest.StartsWith("0.") { return true }
+			if rest == "0" || rest.StartsWith("0.") {
+				return true
+			}
 		}
 	}
 	false
@@ -147,7 +160,9 @@ fun RequiresLinAtLeast021(constraint: String) -> Bool {
 	let parts = constraint.Split(",")
 	for part in parts {
 		let c = part.Trim()
-		if c == "" || c == "*" || c == "latest" { continue }
+		if c == "" || c == "*" || c == "latest" {
+			continue
+		}
 		var verPart = c
 		if c.StartsWith(">=") {
 			verPart = String.FromBytes(c.Bytes()[2..c.Len()]).Trim()
@@ -156,10 +171,14 @@ fun RequiresLinAtLeast021(constraint: String) -> Bool {
 		} else if c.StartsWith("<") {
 			continue
 		}
-		if verPart == "" { continue }
+		if verPart == "" {
+			continue
+		}
 		match semver.Parse(verPart) {
 			.Ok(v) => {
-				if semver.Compare(v, minVer) >= 0 { return true }
+				if semver.Compare(v, minVer) >= 0 {
+					return true
+				}
 			}
 			.Err(_) => {}
 		}
@@ -218,7 +237,14 @@ fun ApplyManifestOptions(src: String, baseOpts: AuditOptions) -> AuditOptions {
 	}
 }
 
-fun AuditDepTable(relPath: String, src: String, deps: Map[String, toml.Value], opts: AuditOptions, checkZeroMinorCaret: Bool, findings: List[Finding]) {
+fun AuditDepTable(
+	relPath: String,
+	src: String,
+	deps: Map[String, toml.Value],
+	opts: AuditOptions,
+	checkZeroMinorCaret: Bool,
+	findings: List[Finding],
+) {
 	let pathKey = "pa" + "th"
 	let ks = deps.Keys()
 	for k in ks {
@@ -251,7 +277,8 @@ fun AuditDepTable(relPath: String, src: String, deps: Map[String, toml.Value], o
 								severity: .Error
 								file: relPath
 								line: FindLineContaining(src, k)
-								message: "caret constraint '" + constraint + "' on 0.x dependency '" + k + "' is brittle; use >=0.x.y instead"
+								message: "caret constraint '" + constraint + "' on 0.x dependency '" +
+									k + "' is brittle; use >=0.x.y instead"
 							})
 						}
 					}
@@ -280,7 +307,8 @@ fun AuditDepTable(relPath: String, src: String, deps: Map[String, toml.Value], o
 									severity: .Error
 									file: relPath
 									line: FindLineContaining(src, k)
-									message: "caret constraint '" + ver + "' on 0.x dependency '" + k + "' is brittle; use >=0.x.y instead"
+									message: "caret constraint '" + ver + "' on 0.x dependency '" + k +
+										"' is brittle; use >=0.x.y instead"
 								})
 							}
 						}
@@ -461,7 +489,8 @@ pub fun AuditLockfileText(relPath: String, src: String, findings: List[Finding])
 												severity: .Error
 												file: relPath
 												line: FindLineContaining(src, pkgName)
-												message: "invalid SemVer '" + verStr + "' for locked package '" + pkgName + "': " + err
+												message: "invalid SemVer '" + verStr +
+													"' for locked package '" + pkgName + "': " + err
 											})
 										}
 										.Ok(parsedVer) => {
@@ -473,7 +502,8 @@ pub fun AuditLockfileText(relPath: String, src: String, findings: List[Finding])
 														severity: .Error
 														file: relPath
 														line: FindLineContaining(src, pkgName)
-														message: "invalid requested constraint '" + constraint + "' for locked package '" + pkgName + "'"
+														message: "invalid requested constraint '" + constraint +
+															"' for locked package '" + pkgName + "'"
 													})
 												} else if !semver.Satisfies(parsedVer, constraint) {
 													findings.Push(Finding{
@@ -481,7 +511,9 @@ pub fun AuditLockfileText(relPath: String, src: String, findings: List[Finding])
 														severity: .Error
 														file: relPath
 														line: FindLineContaining(src, pkgName)
-														message: "locked version '" + verStr + "' for '" + pkgName + "' does not satisfy '" + constraint + "'"
+														message: "locked version '" + verStr + "' for '" +
+															pkgName + "' does not satisfy '" + constraint +
+															"'"
 													})
 												}
 											}

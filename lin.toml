@@ -1,8 +1,8 @@
 [package]
 name = "lin-audit"
-version = "0.4.0"
+version = "0.4.1"
 entry = "src"
-lin = ">=0.21.0"
+lin = ">=0.22.0"
 description = "Pure-Lin workspace linter, dependency auditor, and C1-C20 hygiene checker with Terminal, JSON, and SARIF 2.1.0 reporters."
 description_zh = "纯 Lin 工作区静态检查、依赖审计与 C1-C20 规范扫描工具，支持终端彩色、JSON 与 SARIF 2.1.0 报告输出。"
 license = "Apache-2.0"

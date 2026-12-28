@@ -12,7 +12,20 @@ fun BuildSource20KB() -> String {
 		sb.Append(i.ToString())
 		sb.Append("(x: I64) -> String {\n\tlet v = x + ")
 		sb.Append((i % 97).ToString())
-		sb.Append("\n\tmatch v {\n\t\t0 => \"zero\"\n\t\t_ => {\n\t\t\tvar s: I64 = v\n\t\t\tfor j in 0..3 { s += j }\n\t\t\ts.ToString()\n\t\t}\n\t}\n}\n\n")
+		sb.Append("""
+
+				match v {
+					0 => "zero"
+					_ => {
+						var s: I64 = v
+						for j in 0..3 { s += j }
+						s.ToString()
+					}
+				}
+			}
+
+
+			""")
 		i += 1
 	}
 	sb.Build()
@@ -25,7 +38,7 @@ fun BuildLockfile50Pkgs() -> String {
 	for i < 50 {
 		sb.Append("[[package]]\nname = \"pkg_")
 		sb.Append(i.ToString())
-		sb.Append("\"\ngit = \"https://github.com/lin-community/pkg_")
+		sb.Append(#""\#ngit = "https://github.com/lin-community/pkg_"#)
 		sb.Append(i.ToString())
 		sb.Append("""
 			.git"
@@ -34,9 +47,9 @@ fun BuildLockfile50Pkgs() -> String {
 			pkg = "lin-community/pkg_
 			""")
 		sb.Append(i.ToString())
-		sb.Append("\"\nversion = \"0.1.")
+		sb.Append(#""\#nversion = "0.1."#)
 		sb.Append((i % 9).ToString())
-		sb.Append("\"\nregistry = \"https://linlang-dev.github.io/packages\"\n\n")
+		sb.Append(#""\#nregistry = "https://linlang-dev.github.io/packages"\#n\#n"#)
 		i += 1
 	}
 	sb.Build()
@@ -58,7 +71,7 @@ fun BuildReport100Findings() -> AuditReport {
 			severity: sev
 			file: "src/module_" + (i % 10).ToString() + ".lin"
 			line: i + 1
-			message: "sample diagnostic finding number " + i.ToString() + " with \"quotes\""
+			message: "sample diagnostic finding number " + i.ToString() + #" with "quotes""#
 		})
 		i += 1
 	}
@@ -70,31 +83,31 @@ fun BenchScanSingleFile20KB(b: ^testing.Bench) {
 	let src = BuildSource20KB()
 	let opts = AuditOptions{}
 	b.SetBytes(src.Len())
-	b.Iter(() => {
+	b.Iter { =>
 		let findings: List[Finding] = []
 		AuditLinSourceText("src/sample.lin", src, opts, findings)
 		b.Keep(findings.Len())
-	})
+	}
 }
 
 @Bench
 fun BenchAuditLockfile50Pkgs(b: ^testing.Bench) {
 	let lock = BuildLockfile50Pkgs()
 	b.SetBytes(lock.Len())
-	b.Iter(() => {
+	b.Iter { =>
 		let findings: List[Finding] = []
 		AuditLockfileText("lin.lock", lock, findings)
 		b.Keep(findings.Len())
-	})
+	}
 }
 
 @Bench
 fun BenchFormatSarif100(b: ^testing.Bench) {
 	let report = BuildReport100Findings()
-	b.Iter(() => {
+	b.Iter { =>
 		let out = FormatSarif(report)
 		b.Keep(out.Len())
-	})
+	}
 }
 
 @Bench
@@ -102,8 +115,8 @@ fun BenchCheckUtf8BomCrlf(b: ^testing.Bench) {
 	let src = BuildSource20KB()
 	let raw = src.Bytes()
 	b.SetBytes(raw.Len())
-	b.Iter(() => {
+	b.Iter { =>
 		let res = CheckUtf8BomCrlf(raw)
 		b.Keep(res.lineCount + res.crlfLine)
-	})
+	}
 }

@@ -40,21 +40,21 @@ struct InspectSnap {
 	enums: Map[String, EnumSnap]
 }
 
-fun StrOr(v: json.JsonValue, key: String, fallback: String) -> String {
+fun StrOr(v: json.Value, key: String, fallback: String) -> String {
 	match v.GetStr(key) {
 		.Some(s) => s
 		.None => fallback
 	}
 }
 
-fun BoolOr(v: json.JsonValue, key: String, fallback: Bool) -> Bool {
+fun BoolOr(v: json.Value, key: String, fallback: Bool) -> Bool {
 	match v.GetBool(key) {
 		.Some(b) => b
 		.None => fallback
 	}
 }
 
-fun IntOr(v: json.JsonValue, key: String, fallback: I64) -> I64 {
+fun IntOr(v: json.Value, key: String, fallback: I64) -> I64 {
 	match v.GetInt(key) {
 		.Some(n) => n
 		.None => fallback
@@ -63,7 +63,9 @@ fun IntOr(v: json.JsonValue, key: String, fallback: I64) -> I64 {
 
 fun HasString(xs: List[String], target: String) -> Bool {
 	for x in xs {
-		if x == target { return true }
+		if x == target {
+			return true
+		}
 	}
 	false
 }
@@ -81,7 +83,7 @@ fun JoinStrings(xs: List[String], sep: String) -> String {
 	sb.Build()
 }
 
-fun ExtractStringArray(v: json.JsonValue, key: String) -> List[String] {
+fun ExtractStringArray(v: json.Value, key: String) -> List[String] {
 	let out: List[String] = []
 	match v.GetArr(key) {
 		.Some(arr) => {
@@ -97,7 +99,7 @@ fun ExtractStringArray(v: json.JsonValue, key: String) -> List[String] {
 	out
 }
 
-fun ExtractAttrNames(v: json.JsonValue) -> List[String] {
+fun ExtractAttrNames(v: json.Value) -> List[String] {
 	let out: List[String] = []
 	match v.GetArr("attrs") {
 		.Some(arr) => {
@@ -116,10 +118,13 @@ fun ExtractAttrNames(v: json.JsonValue) -> List[String] {
 }
 
 fun EffectKeys() -> List[String] {
-	["canTriggerGc", "usesUnsafe", "callsExtern", "callsBlocking", "mutatesGlobal", "hasAsm", "hasUnknownCall"]
+	[
+		"canTriggerGc", "usesUnsafe", "callsExtern", "callsBlocking", "mutatesGlobal", "hasAsm",
+		"hasUnknownCall",
+	]
 }
 
-fun FormatFuncSig(fnVal: json.JsonValue) -> String {
+fun FormatFuncSig(fnVal: json.Value) -> String {
 	let sb = StringBuilder.WithCapacity(128)
 	let tps = ExtractStringArray(fnVal, "typeParams")
 	if tps.Len() > 0 {
@@ -178,7 +183,9 @@ fun ParseInspectSnapshot(src: String) -> InspectSnap ! DiffError {
 	match root.GetArr("modules") {
 		.Some(mods) => {
 			for m in mods {
-				if StrOr(m, "modAlias", "") != "" { continue }
+				if StrOr(m, "modAlias", "") != "" {
+					continue
+				}
 				match m.GetArr("imports") {
 					.Some(imps) => {
 						for imp in imps {
@@ -202,7 +209,9 @@ fun ParseInspectSnapshot(src: String) -> InspectSnap ! DiffError {
 	match root.GetArr("functions") {
 		.Some(fns) => {
 			for f in fns {
-				if StrOr(f, "modAlias", "") != "" { continue }
+				if StrOr(f, "modAlias", "") != "" {
+					continue
+				}
 				let owner = StrOr(f, "owner", "")
 				let traitName = StrOr(f, "traitName", "")
 				let name = StrOr(f, "name", "")
@@ -213,7 +222,9 @@ fun ParseInspectSnapshot(src: String) -> InspectSnap ! DiffError {
 				} else {
 					name
 				}
-				if key == "" { continue }
+				if key == "" {
+					continue
+				}
 				let effs: Map[String, Bool] = [:]
 				var hasEff = false
 				match f.Get("effects") {
@@ -250,23 +261,37 @@ fun ParseInspectSnapshot(src: String) -> InspectSnap ! DiffError {
 	match root.GetArr("structs") {
 		.Some(sts) => {
 			for st in sts {
-				if StrOr(st, "modAlias", "") != "" { continue }
+				if StrOr(st, "modAlias", "") != "" {
+					continue
+				}
 				let name = StrOr(st, "name", "")
-				if name == "" { continue }
+				if name == "" {
+					continue
+				}
 				let tps = ExtractStringArray(st, "typeParams")
-				let sig = if tps.Len() > 0 { name + "[" + JoinStrings(tps, ", ") + "]" } else { name }
+				let sig = if tps.Len() > 0 {
+					name + "[" + JoinStrings(tps, ", ") + "]"
+				} else {
+					name
+				}
 				let fieldOrder: List[String] = []
 				let fields: Map[String, String] = [:]
 				match st.GetArr("fields") {
 					.Some(flds) => {
 						for fld in flds {
 							let fnm = StrOr(fld, "name", "")
-							if fnm == "" { continue }
+							if fnm == "" {
+								continue
+							}
 							let fvis = StrOr(fld, "vis", "private")
 							let resT = StrOr(fld, "resolvedType", "")
 							let rawT = StrOr(fld, "type", "")
 							let ftyp = if resT != "" { resT } else { rawT }
-							let mutStr = if BoolOr(fld, "isLet", false) { "let " } else { "" }
+							let mutStr = if BoolOr(fld, "isLet", false) {
+								"let "
+							} else {
+								""
+							}
 							let fsig = fvis + " " + mutStr + ftyp
 							if !fields.Has(fnm) {
 								fieldOrder.Push(fnm)
@@ -296,21 +321,35 @@ fun ParseInspectSnapshot(src: String) -> InspectSnap ! DiffError {
 	match root.GetArr("enums") {
 		.Some(ens) => {
 			for en in ens {
-				if StrOr(en, "modAlias", "") != "" { continue }
+				if StrOr(en, "modAlias", "") != "" {
+					continue
+				}
 				let name = StrOr(en, "name", "")
-				if name == "" { continue }
+				if name == "" {
+					continue
+				}
 				let tps = ExtractStringArray(en, "typeParams")
 				let baseT = StrOr(en, "baseType", "")
-				let sig = (if tps.Len() > 0 { name + "[" + JoinStrings(tps, ", ") + "]" } else { name }) + (if baseT != "" { ": " + baseT } else { "" })
+				let sig = (if tps.Len() > 0 {
+					name + "[" + JoinStrings(tps, ", ") + "]"
+				} else {
+					name
+				}) + (if baseT != "" { ": " + baseT } else { "" })
 				let vOrder: List[String] = []
 				let variants: Map[String, String] = [:]
 				match en.GetArr("variants") {
 					.Some(vrs) => {
 						for vr in vrs {
 							let vnm = StrOr(vr, "name", "")
-							if vnm == "" { continue }
+							if vnm == "" {
+								continue
+							}
 							let payloads = ExtractStringArray(vr, "payloadTypes")
-							let vsig = if payloads.Len() > 0 { "(" + JoinStrings(payloads, ", ") + ")" } else { "" }
+							let vsig = if payloads.Len() > 0 {
+								"(" + JoinStrings(payloads, ", ") + ")"
+							} else {
+								""
+							}
 							if !variants.Has(vnm) {
 								vOrder.Push(vnm)
 							}

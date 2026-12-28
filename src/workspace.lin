@@ -11,11 +11,14 @@ fun ShouldSkipDir(name: String) -> Bool {
 }
 
 fun ShouldAuditTextLeak(name: String) -> Bool {
-	name.EndsWith(".md") || name.EndsWith(".yml") || name.EndsWith(".yaml") || name.EndsWith(".toml") || name.EndsWith(".txt")
+	name.EndsWith(".md") || name.EndsWith(".yml") || name.EndsWith(".yaml") ||
+		name.EndsWith(".toml") || name.EndsWith(".txt")
 }
 
 fun JoinRel(prefix: String, name: String) -> String {
-	if prefix == "" { return name }
+	if prefix == "" {
+		return name
+	}
 	prefix + "/" + name
 }
 
@@ -47,7 +50,9 @@ fun DeriveDirOptions(absDir: String, parentOpts: AuditOptions, rootOpts: AuditOp
 			return parentOpts
 		}
 	}
-	if meta.isSymlink || !meta.isFile { return parentOpts }
+	if meta.isSymlink || !meta.isFile {
+		return parentOpts
+	}
 	let rawBytes = match fs.ReadBytes(manifestPath) {
 		.Ok(b) => b
 		.Err(_) => {
@@ -56,12 +61,25 @@ fun DeriveDirOptions(absDir: String, parentOpts: AuditOptions, rootOpts: AuditOp
 	}
 	let rawSlice = rawBytes.AsSlice()
 	let hasBom = rawSlice.Len() >= 3 && rawSlice[0] == 0xEFu8 && rawSlice[1] == 0xBBu8 && rawSlice[2] == 0xBFu8
-	let bodySlice = if hasBom { rawSlice[3..rawSlice.Len()] } else { rawSlice }
+	let bodySlice = if hasBom {
+		rawSlice[3..rawSlice.Len()]
+	} else {
+		rawSlice
+	}
 	ApplyManifestOptions(String.FromBytes(bodySlice), rootOpts)
 }
 
-fun WalkDir(absDir: String, relPrefix: String, depth: I64, parentOpts: AuditOptions, rootOpts: AuditOptions, findings: List[Finding]) -> I64 ! AuditError {
-	if depth > MAX_WALK_DEPTH { return .Err(.MaxDepthExceeded(absDir)) }
+fun WalkDir(
+	absDir: String,
+	relPrefix: String,
+	depth: I64,
+	parentOpts: AuditOptions,
+	rootOpts: AuditOptions,
+	findings: List[Finding],
+) -> I64 ! AuditError {
+	if depth > MAX_WALK_DEPTH {
+		return .Err(.MaxDepthExceeded(absDir))
+	}
 	let dirOpts = DeriveDirOptions(absDir, parentOpts, rootOpts)
 	let entries = match fs.ListEntries(absDir) {
 		.Ok(es) => es
@@ -72,7 +90,9 @@ fun WalkDir(absDir: String, relPrefix: String, depth: I64, parentOpts: AuditOpti
 
 	var scanned: I64 = 0
 	for name in entries {
-		if name == "." || name == ".." { continue }
+		if name == "." || name == ".." {
+			continue
+		}
 		let fullPath = path.Path.New(absDir).Join(name).AsString()
 		let relPath = JoinRel(relPrefix, name)
 		let meta = match fs.Lstat(fullPath) {
@@ -81,19 +101,27 @@ fun WalkDir(absDir: String, relPrefix: String, depth: I64, parentOpts: AuditOpti
 				return .Err(.Io("lin-audit: cannot lstat '" + fullPath + "': " + e.ToString()))
 			}
 		}
-		if meta.isSymlink { continue }
+		if meta.isSymlink {
+			continue
+		}
 		if meta.isDir {
-			if ShouldSkipDir(name) { continue }
+			if ShouldSkipDir(name) {
+				continue
+			}
 			scanned += try WalkDir(fullPath, relPath, depth + 1, dirOpts, rootOpts, findings)
 			continue
 		}
-		if !meta.isFile { continue }
+		if !meta.isFile {
+			continue
+		}
 
 		let isLin = name.EndsWith(".lin")
 		let isManifest = name == "lin.toml"
 		let isLock = name == "lin.lock"
 		let isLeakText = ShouldAuditTextLeak(name)
-		if !isLin && !isManifest && !isLock && !isLeakText { continue }
+		if !isLin && !isManifest && !isLock && !isLeakText {
+			continue
+		}
 
 		let rawBytes = match fs.ReadBytes(fullPath) {
 			.Ok(b) => b
@@ -105,7 +133,11 @@ fun WalkDir(absDir: String, relPrefix: String, depth: I64, parentOpts: AuditOpti
 		let enc = AuditFileEncoding(relPath, rawBytes.AsSlice(), isLin, dirOpts, findings)
 
 		let rawSlice = rawBytes.AsSlice()
-		let bodySlice = if enc.hasBom && rawSlice.Len() >= 3 { rawSlice[3..rawSlice.Len()] } else { rawSlice }
+		let bodySlice = if enc.hasBom && rawSlice.Len() >= 3 {
+			rawSlice[3..rawSlice.Len()]
+		} else {
+			rawSlice
+		}
 		let src = String.FromBytes(bodySlice)
 		if isManifest {
 			AuditManifestText(relPath, src, dirOpts, findings)
@@ -126,9 +158,15 @@ fun WalkDir(absDir: String, relPrefix: String, depth: I64, parentOpts: AuditOpti
 ///
 /// Symbolic links and VCS/build directories (`.git`, `.lin`, `node_modules`, `target`) are skipped.
 pub fun AuditWorkspace(rootDir: String, opts: AuditOptions) -> AuditReport ! AuditError {
-	if rootDir.Trim() == "" { return .Err(.EmptyRootDir) }
-	if !fs.Exists(rootDir) { return .Err(.NotFound(rootDir)) }
-	if !fs.IsDir(rootDir) { return .Err(.NotADirectory(rootDir)) }
+	if rootDir.Trim() == "" {
+		return .Err(.EmptyRootDir)
+	}
+	if !fs.Exists(rootDir) {
+		return .Err(.NotFound(rootDir))
+	}
+	if !fs.IsDir(rootDir) {
+		return .Err(.NotADirectory(rootDir))
+	}
 
 	let findings: List[Finding] = []
 	let scanned = try WalkDir(rootDir, "", 0, opts, opts, findings)

@@ -11,7 +11,9 @@ const AMBER: String = "\x1B[38;2;245;158;11m"
 const ROSE: String = "\x1B[38;2;244;63;94m"
 
 fun Colorize(text: String, code: String, noColor: Bool) -> String {
-	if noColor { return text }
+	if noColor {
+		return text
+	}
 	code + text + RESET
 }
 
@@ -70,7 +72,11 @@ pub fun FormatTerminal(report: AuditReport, noColor: Bool) -> String {
 
 	for f in report.findings {
 		let badge = Colorize(f.severity.Badge(), SeverityColor(f.severity), noColor)
-		let loc = if f.line > 0 { f.file + ":" + f.line.ToString() } else { f.file }
+		let loc = if f.line > 0 {
+			f.file + ":" + f.line.ToString()
+		} else {
+			f.file
+		}
 		sb.Append(badge)
 		sb.Append(" ")
 		sb.Append(Colorize(f.ruleId, DIM, noColor))
@@ -96,30 +102,30 @@ pub fun FormatJson(report: AuditReport) -> String {
 	let warns = report.WarnCount()
 	let infos = report.InfoCount()
 	let sb = StringBuilder.WithCapacity(256 + report.findings.Len() * 140)
-	sb.Append("{\"filesScanned\":")
+	sb.Append(#"{"filesScanned":"#)
 	sb.Append(report.filesScanned.ToString())
-	sb.Append(",\"errorCount\":")
+	sb.Append(#","errorCount":"#)
 	sb.Append(errors.ToString())
-	sb.Append(",\"warnCount\":")
+	sb.Append(#","warnCount":"#)
 	sb.Append(warns.ToString())
-	sb.Append(",\"infoCount\":")
+	sb.Append(#","infoCount":"#)
 	sb.Append(infos.ToString())
-	sb.Append(",\"findings\":[")
+	sb.Append(#","findings":["#)
 	var i: I64 = 0
 	for i < report.findings.Len() {
 		if i > 0 {
 			sb.Append(",")
 		}
 		let f = report.findings[i]
-		sb.Append("{\"ruleId\":")
+		sb.Append(#"{"ruleId":"#)
 		AppendJsonStr(sb, f.ruleId)
-		sb.Append(",\"severity\":")
+		sb.Append(#","severity":"#)
 		AppendJsonStr(sb, f.severity.AsString())
-		sb.Append(",\"file\":")
+		sb.Append(#","file":"#)
 		AppendJsonStr(sb, NormalizeRelPath(f.file))
-		sb.Append(",\"line\":")
+		sb.Append(#","line":"#)
 		sb.Append(f.line.ToString())
-		sb.Append(",\"message\":")
+		sb.Append(#","message":"#)
 		AppendJsonStr(sb, f.message)
 		sb.Append("}")
 		i += 1
@@ -132,7 +138,7 @@ pub fun FormatJson(report: AuditReport) -> String {
 pub fun FormatSarif(report: AuditReport) -> String {
 	let rules = RuleCatalog()
 	let sb = StringBuilder.WithCapacity(1024 + report.findings.Len() * 260)
-	sb.Append("{\"version\":\"2.1.0\",\"$schema\":\"https://json.schemastore.org/sarif-2.1.0.json\",\"runs\":[{\"tool\":{\"driver\":{\"name\":\"lin-audit\",\"version\":\"0.4.0\",\"informationUri\":\"https://github.com/lin-community/lin-audit\",\"rules\":[")
+	sb.Append(#"{"version":"2.1.0","$schema":"https://json.schemastore.org/sarif-2.1.0.json","runs":[{"tool":{"driver":{"name":"lin-audit","version":"0.4.0","informationUri":"https://github.com/lin-community/lin-audit","rules":["#)
 
 	var r: I64 = 0
 	for r < rules.Len() {
@@ -140,19 +146,19 @@ pub fun FormatSarif(report: AuditReport) -> String {
 			sb.Append(",")
 		}
 		let meta = rules[r]
-		sb.Append("{\"id\":")
+		sb.Append(#"{"id":"#)
 		AppendJsonStr(sb, meta.id)
-		sb.Append(",\"name\":")
+		sb.Append(#","name":"#)
 		AppendJsonStr(sb, meta.name)
-		sb.Append(",\"shortDescription\":{\"text\":")
+		sb.Append(#","shortDescription":{"text":"#)
 		AppendJsonStr(sb, meta.shortDescription)
-		sb.Append("},\"defaultConfiguration\":{\"level\":")
+		sb.Append(#"},"defaultConfiguration":{"level":"#)
 		AppendJsonStr(sb, meta.defaultSeverity.SarifLevel())
 		sb.Append("}}")
 		r += 1
 	}
 
-	sb.Append("]}},\"results\":[")
+	sb.Append(#"]}},"results":["#)
 
 	var i: I64 = 0
 	for i < report.findings.Len() {
@@ -161,15 +167,15 @@ pub fun FormatSarif(report: AuditReport) -> String {
 		}
 		let f = report.findings[i]
 		let lineNum: I64 = if f.line > 0 { f.line } else { 1 }
-		sb.Append("{\"ruleId\":")
+		sb.Append(#"{"ruleId":"#)
 		AppendJsonStr(sb, f.ruleId)
-		sb.Append(",\"level\":")
+		sb.Append(#","level":"#)
 		AppendJsonStr(sb, f.severity.SarifLevel())
-		sb.Append(",\"message\":{\"text\":")
+		sb.Append(#","message":{"text":"#)
 		AppendJsonStr(sb, f.message)
-		sb.Append("},\"locations\":[{\"physicalLocation\":{\"artifactLocation\":{\"uri\":")
+		sb.Append(#"},"locations":[{"physicalLocation":{"artifactLocation":{"uri":"#)
 		AppendJsonStr(sb, NormalizeRelPath(f.file))
-		sb.Append("},\"region\":{\"startLine\":")
+		sb.Append(#"},"region":{"startLine":"#)
 		sb.Append(lineNum.ToString())
 		sb.Append("}}}]}")
 		i += 1

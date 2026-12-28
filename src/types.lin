@@ -296,7 +296,9 @@ pub fun NormalizeRelPath(p: String) -> String {
 		}
 		i += 1
 	}
-	if !hasBack { return p }
+	if !hasBack {
+		return p
+	}
 	let sb = StringBuilder.WithCapacity(n)
 	i = 0
 	for i < n {

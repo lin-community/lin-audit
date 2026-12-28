@@ -93,7 +93,6 @@ fun RunDiffSubcommand(args: List[String]) {
 			.Err(e) => {
 				os.WriteStderr("error: " + e + "\n")
 				os.Exit(2)
-				return
 			}
 		}
 		let aText = match ReadTextFile(afterInspect) {
@@ -101,7 +100,6 @@ fun RunDiffSubcommand(args: List[String]) {
 			.Err(e) => {
 				os.WriteStderr("error: " + e + "\n")
 				os.Exit(2)
-				return
 			}
 		}
 		match lin_audit.DiffInspectJson(bText, aText) {
@@ -112,7 +110,6 @@ fun RunDiffSubcommand(args: List[String]) {
 			.Err(e) => {
 				os.WriteStderr("error: " + e.ToString() + "\n")
 				os.Exit(2)
-				return
 			}
 		}
 	}
@@ -123,7 +120,6 @@ fun RunDiffSubcommand(args: List[String]) {
 			.Err(e) => {
 				os.WriteStderr("error: " + e + "\n")
 				os.Exit(2)
-				return
 			}
 		}
 		let aText = match ReadTextFile(afterAudit) {
@@ -131,25 +127,31 @@ fun RunDiffSubcommand(args: List[String]) {
 			.Err(e) => {
 				os.WriteStderr("error: " + e + "\n")
 				os.Exit(2)
-				return
 			}
 		}
 		match lin_audit.DiffAuditJson(bText, aText) {
 			.Ok(r) => {
-				combined = if hasCombined { lin_audit.MergeBehaviorDiffs(combined, r) } else { r }
+				combined = if hasCombined {
+					lin_audit.MergeBehaviorDiffs(combined, r)
+				} else {
+					r
+				}
 			}
 			.Err(e) => {
 				os.WriteStderr("error: " + e.ToString() + "\n")
 				os.Exit(2)
-				return
 			}
 		}
 	}
 
-	let out = if formatJson { lin_audit.FormatDiffJson(combined) + "\n" } else { lin_audit.FormatDiffTerminal(combined, noColor) }
+	let out = if formatJson {
+		lin_audit.FormatDiffJson(combined) + "\n"
+	} else {
+		lin_audit.FormatDiffTerminal(combined, noColor)
+	}
 	os.WriteStdout(out)
 
-	if failOnBreaking && combined.BreakingCount() > 0 || failOnRisk && combined.RiskCount() > 0 {
+	if (failOnBreaking && combined.BreakingCount() > 0) || (failOnRisk && combined.RiskCount() > 0) {
 		os.Exit(1)
 	}
 }
@@ -180,7 +182,11 @@ pub fun Main() {
 		} else if arg == "--allow-ffi" {
 			allowFfi = true
 		} else if arg == "--help" || arg == "-h" {
-			os.WriteStdout("usage: lin-audit [dir] [--json|--sarif] [--no-color] [--allow-unsafe] [--allow-ffi]\n       lin-audit diff --before-inspect <a.json> --after-inspect <b.json> [--before-audit <a.json> --after-audit <b.json>] [--json] [--no-color] [--fail-on-breaking] [--fail-on-risk]\n")
+			os.WriteStdout("""
+				usage: lin-audit [dir] [--json|--sarif] [--no-color] [--allow-unsafe] [--allow-ffi]
+				       lin-audit diff --before-inspect <a.json> --after-inspect <b.json> [--before-audit <a.json> --after-audit <b.json>] [--json] [--no-color] [--fail-on-breaking] [--fail-on-risk]
+
+				""")
 			return
 		} else {
 			target = arg

@@ -17,10 +17,19 @@ fun IsFfiAttr(name: String) -> Bool {
 }
 
 fun IsCapabilityImport(path: String) -> Bool {
-	path == "std.ffi" || path == "std.net" || path == "std.http" || path == "std.process" || path == "std.os" || path == "std.fs" || path == "std.tls"
+	path == "std.ffi" || path == "std.net" || path == "std.http" || path == "std.process" ||
+		path == "std.os" || path == "std.fs" || path == "std.tls"
 }
 
-fun PushDiff(entries: List[DiffEntry], cat: String, sev: ChangeSeverity, sym: String, summary: String, before: String, after: String) {
+fun PushDiff(
+	entries: List[DiffEntry],
+	cat: String,
+	sev: ChangeSeverity,
+	sym: String,
+	summary: String,
+	before: String,
+	after: String,
+) {
 	entries.Push(DiffEntry{
 		category: cat
 		severity: sev
@@ -36,7 +45,11 @@ fun CompareImports(before: InspectSnap, after: InspectSnap, entries: List[DiffEn
 		if !before.imports.Has(imp) {
 			let cap = IsCapabilityImport(imp)
 			let sev: ChangeSeverity = if cap { .Risk } else { .Info }
-			let msg = if cap { "root package added capability import '" + imp + "'" } else { "root package added import '" + imp + "'" }
+			let msg = if cap {
+				"root package added capability import '" + imp + "'"
+			} else {
+				"root package added import '" + imp + "'"
+			}
 			PushDiff(entries, "import", sev, imp, msg, "", imp)
 		}
 	}
@@ -69,7 +82,15 @@ fun CompareFuncAttrsAndEffects(bf: FuncSnap, af: FuncSnap, entries: List[DiffEnt
 				.None => false
 			}
 			if !bVal && aVal {
-				PushDiff(entries, "effects", .Risk, af.key, "behavior effect '" + ek + "' expanded from false to true", ek + "=false", ek + "=true")
+				PushDiff(
+					entries,
+					"effects",
+					.Risk,
+					af.key,
+					"behavior effect '" + ek + "' expanded from false to true",
+					ek + "=false",
+					ek + "=true",
+				)
 			}
 		}
 	}
@@ -95,18 +116,36 @@ fun CompareFunctions(before: InspectSnap, after: InspectSnap, entries: List[Diff
 			}
 			.Some(af) => {
 				if bf.vis == "pub" && af.vis != "pub" {
-					PushDiff(entries, "api", .Breaking, k, "public visibility narrowed to " + af.vis, "pub " + bf.sig, af.vis + " " + af.sig)
+					PushDiff(
+						entries,
+						"api",
+						.Breaking,
+						k,
+						"public visibility narrowed to " + af.vis,
+						"pub " + bf.sig,
+						af.vis + " " + af.sig,
+					)
 				} else if bf.vis == "pub" && af.vis == "pub" && bf.sig != af.sig {
 					PushDiff(entries, "api", .Breaking, k, "public signature changed", bf.sig, af.sig)
 				} else if bf.vis != "pub" && af.vis == "pub" {
-					PushDiff(entries, "api", .Additive, k, "function/method exported as public", bf.vis, "pub " + af.sig)
+					PushDiff(
+						entries,
+						"api",
+						.Additive,
+						k,
+						"function/method exported as public",
+						bf.vis,
+						"pub " + af.sig,
+					)
 				}
 				CompareFuncAttrsAndEffects(bf, af, entries)
 			}
 		}
 	}
 	for k in after.funcOrder {
-		if before.funcs.Has(k) { continue }
+		if before.funcs.Has(k) {
+			continue
+		}
 		let af = match after.funcs.Get(k) {
 			.Some(v) => v
 			.None => {
@@ -128,7 +167,15 @@ fun CompareFunctions(before: InspectSnap, after: InspectSnap, entries: List[Diff
 					.None => false
 				}
 				if aVal {
-					PushDiff(entries, "effects", .Risk, k, "new function introduces behavior effect '" + ek + "'", "", ek + "=true")
+					PushDiff(
+						entries,
+						"effects",
+						.Risk,
+						k,
+						"new function introduces behavior effect '" + ek + "'",
+						"",
+						ek + "=true",
+					)
 				}
 			}
 		}
@@ -154,9 +201,19 @@ fun CompareStructs(before: InspectSnap, after: InspectSnap, entries: List[DiffEn
 					PushDiff(entries, "api", .Additive, nm, "struct exported as public", bs.vis, "pub " + as_.sig)
 					continue
 				}
-				if bs.vis != "pub" { continue }
+				if bs.vis != "pub" {
+					continue
+				}
 				if as_.vis != "pub" {
-					PushDiff(entries, "api", .Breaking, nm, "public struct visibility narrowed to " + as_.vis, "pub " + bs.sig, as_.vis + " " + as_.sig)
+					PushDiff(
+						entries,
+						"api",
+						.Breaking,
+						nm,
+						"public struct visibility narrowed to " + as_.vis,
+						"pub " + bs.sig,
+						as_.vis + " " + as_.sig,
+					)
 					continue
 				}
 				if bs.sig != as_.sig {
@@ -169,18 +226,38 @@ fun CompareStructs(before: InspectSnap, after: InspectSnap, entries: List[DiffEn
 							continue
 						}
 					}
-					if !bFld.StartsWith("pub ") { continue }
+					if !bFld.StartsWith("pub ") {
+						continue
+					}
 					match as_.fields.Get(fnm) {
-						.None => PushDiff(entries, "api", .Breaking, nm + "." + fnm, "public struct field removed", bFld, "")
+						.None => PushDiff(
+							entries,
+							"api",
+							.Breaking,
+							nm + "." + fnm,
+							"public struct field removed",
+							bFld,
+							"",
+						)
 						.Some(aFld) => {
 							if aFld != bFld {
-								PushDiff(entries, "api", .Breaking, nm + "." + fnm, "public struct field changed", bFld, aFld)
+								PushDiff(
+									entries,
+									"api",
+									.Breaking,
+									nm + "." + fnm,
+									"public struct field changed",
+									bFld,
+									aFld,
+								)
 							}
 						}
 					}
 				}
 				for fnm in as_.fieldOrder {
-					if bs.fields.Has(fnm) { continue }
+					if bs.fields.Has(fnm) {
+						continue
+					}
 					let aFld = match as_.fields.Get(fnm) {
 						.Some(v) => v
 						.None => {
@@ -195,7 +272,9 @@ fun CompareStructs(before: InspectSnap, after: InspectSnap, entries: List[DiffEn
 		}
 	}
 	for nm in after.structOrder {
-		if before.structs.Has(nm) { continue }
+		if before.structs.Has(nm) {
+			continue
+		}
 		let as_ = match after.structs.Get(nm) {
 			.Some(v) => v
 			.None => {
@@ -227,13 +306,31 @@ fun CompareEnums(before: InspectSnap, after: InspectSnap, entries: List[DiffEntr
 					PushDiff(entries, "api", .Additive, nm, "enum exported as public", be.vis, "pub " + ae.sig)
 					continue
 				}
-				if be.vis != "pub" { continue }
+				if be.vis != "pub" {
+					continue
+				}
 				if ae.vis != "pub" {
-					PushDiff(entries, "api", .Breaking, nm, "public enum visibility narrowed to " + ae.vis, "pub " + be.sig, ae.vis + " " + ae.sig)
+					PushDiff(
+						entries,
+						"api",
+						.Breaking,
+						nm,
+						"public enum visibility narrowed to " + ae.vis,
+						"pub " + be.sig,
+						ae.vis + " " + ae.sig,
+					)
 					continue
 				}
 				if be.sig != ae.sig {
-					PushDiff(entries, "api", .Breaking, nm, "public enum signature or base type changed", be.sig, ae.sig)
+					PushDiff(
+						entries,
+						"api",
+						.Breaking,
+						nm,
+						"public enum signature or base type changed",
+						be.sig,
+						ae.sig,
+					)
 				}
 				for vnm in be.variantOrder {
 					let bVar = match be.variants.Get(vnm) {
@@ -243,10 +340,26 @@ fun CompareEnums(before: InspectSnap, after: InspectSnap, entries: List[DiffEntr
 						}
 					}
 					match ae.variants.Get(vnm) {
-						.None => PushDiff(entries, "api", .Breaking, nm + "." + vnm, "public enum variant removed", vnm + bVar, "")
+						.None => PushDiff(
+							entries,
+							"api",
+							.Breaking,
+							nm + "." + vnm,
+							"public enum variant removed",
+							vnm + bVar,
+							"",
+						)
 						.Some(aVar) => {
 							if aVar != bVar {
-								PushDiff(entries, "api", .Breaking, nm + "." + vnm, "public enum variant payload changed", vnm + bVar, vnm + aVar)
+								PushDiff(
+									entries,
+									"api",
+									.Breaking,
+									nm + "." + vnm,
+									"public enum variant payload changed",
+									vnm + bVar,
+									vnm + aVar,
+								)
 							}
 						}
 					}
@@ -264,7 +377,9 @@ fun CompareEnums(before: InspectSnap, after: InspectSnap, entries: List[DiffEntr
 		}
 	}
 	for nm in after.enumOrder {
-		if before.enums.Has(nm) { continue }
+		if before.enums.Has(nm) {
+			continue
+		}
 		let ae = match after.enums.Get(nm) {
 			.Some(v) => v
 			.None => {
@@ -345,7 +460,15 @@ pub fun DiffAuditJson(beforeJson: String, afterJson: String) -> BehaviorDiffRepo
 				.None => "info"
 			}
 			let isHighRisk = sevStr == "error" || key.StartsWith("SAFE") || key.StartsWith("SEC")
-			PushDiff(entries, "audit", if isHighRisk { .Risk } else { .Info }, key, "new lin-audit finding (" + sevStr + ")", "", key)
+			PushDiff(
+				entries,
+				"audit",
+				if isHighRisk { .Risk } else { .Info },
+				key,
+				"new lin-audit finding (" + sevStr + ")",
+				"",
+				key,
+			)
 		}
 	}
 	for key in before.order {

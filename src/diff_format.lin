@@ -36,7 +36,11 @@ pub fun FormatDiffTerminal(report: BehaviorDiffReport, noColor: Bool) -> String 
 	sb.Append("  ")
 	sb.Append(Colorize("info=" + infos.ToString(), DIM, noColor))
 	sb.Append("  effects=")
-	sb.Append(if report.effectsAvailable { "v2" } else { "v1-only" })
+	sb.Append(if report.effectsAvailable {
+		"v2"
+	} else {
+		"v1-only"
+	})
 	sb.Append("\n")
 
 	sb.Append(Colorize("╰", DIM, noColor))
@@ -82,40 +86,44 @@ pub fun FormatDiffTerminal(report: BehaviorDiffReport, noColor: Bool) -> String 
 /// Formats a `BehaviorDiffReport` as a compact deterministic JSON object.
 pub fun FormatDiffJson(report: BehaviorDiffReport) -> String {
 	let sb = StringBuilder.WithCapacity(256 + report.entries.Len() * 180)
-	sb.Append("{\"beforeSchemaVersion\":")
+	sb.Append(#"{"beforeSchemaVersion":"#)
 	sb.Append(report.beforeSchemaVersion.ToString())
-	sb.Append(",\"afterSchemaVersion\":")
+	sb.Append(#","afterSchemaVersion":"#)
 	sb.Append(report.afterSchemaVersion.ToString())
-	sb.Append(",\"effectsAvailable\":")
-	sb.Append(if report.effectsAvailable { "true" } else { "false" })
-	sb.Append(",\"passed\":")
+	sb.Append(#","effectsAvailable":"#)
+	sb.Append(if report.effectsAvailable {
+		"true"
+	} else {
+		"false"
+	})
+	sb.Append(#","passed":"#)
 	sb.Append(if report.Passed() { "true" } else { "false" })
-	sb.Append(",\"breakingCount\":")
+	sb.Append(#","breakingCount":"#)
 	sb.Append(report.BreakingCount().ToString())
-	sb.Append(",\"riskCount\":")
+	sb.Append(#","riskCount":"#)
 	sb.Append(report.RiskCount().ToString())
-	sb.Append(",\"additiveCount\":")
+	sb.Append(#","additiveCount":"#)
 	sb.Append(report.AdditiveCount().ToString())
-	sb.Append(",\"infoCount\":")
+	sb.Append(#","infoCount":"#)
 	sb.Append(report.InfoCount().ToString())
-	sb.Append(",\"entries\":[")
+	sb.Append(#","entries":["#)
 	var i: I64 = 0
 	for i < report.entries.Len() {
 		if i > 0 {
 			sb.Append(",")
 		}
 		let e = report.entries[i]
-		sb.Append("{\"category\":")
+		sb.Append(#"{"category":"#)
 		AppendJsonStr(sb, e.category)
-		sb.Append(",\"severity\":")
+		sb.Append(#","severity":"#)
 		AppendJsonStr(sb, e.severity.AsString())
-		sb.Append(",\"symbol\":")
+		sb.Append(#","symbol":"#)
 		AppendJsonStr(sb, e.symbol)
-		sb.Append(",\"summary\":")
+		sb.Append(#","summary":"#)
 		AppendJsonStr(sb, e.summary)
-		sb.Append(",\"before\":")
+		sb.Append(#","before":"#)
 		AppendJsonStr(sb, e.before)
-		sb.Append(",\"after\":")
+		sb.Append(#","after":"#)
 		AppendJsonStr(sb, e.after)
 		sb.Append("}")
 		i += 1
