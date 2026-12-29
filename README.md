@@ -1,5 +1,7 @@
 # lin-audit
 
+English | [简体中文](README.zh-CN.md)
+
 Pure-Lin static analyzer, manifest/lockfile dependency auditor, and C1–C20 hygiene checker for Lin workspaces. Outputs Terminal (rounded-box ANSI with `NO_COLOR` support), JSON, and SARIF 2.1.0 reports ready for GitHub Code Scanning.
 
 Zero `unsafe`, zero FFI, and pure registry dependencies (`toml`, `semver`).
@@ -20,7 +22,7 @@ Add `lin-audit` to your `lin.toml` (using an underscore alias per C16):
 
 ```toml
 [dependencies]
-lin_audit = { pkg = "lin-community/lin-audit", version = ">=0.3.1" }
+lin_audit = { pkg = "lin-community/lin-audit", version = ">=0.5.0" }
 ```
 
 ## Quick Start
@@ -53,7 +55,7 @@ A CLI entrypoint is provided at [`cmd/lin-audit/main.lin`](cmd/lin-audit/main.li
 
 ### Semantic API & Behavior Diff (`lin-audit diff`)
 
-Compare two `lin inspect --format json` snapshots (and optionally two `lin-audit --json` reports) to catch breaking public API changes, removed safety constraints (`@NoGC`/`@NoAlloc`/`@NoBlocking`/`@Pure`), newly added capability imports (`std.ffi`/`std.net`/`std.http`/`std.process`/`std.os`/`std.fs`/`std.tls`), newly introduced FFI attributes (`@Extern`/`@Link`), and forward-compatible function `effects` expansions (`schemaVersion >= 2`):
+Compare official `lin audit --json` reports, `.lins.lock` snapshots, two `lin inspect --format json` snapshots, and/or two `lin-audit --json` reports to catch breaking public API changes, removed safety constraints (`@NoGC`/`@NoAlloc`/`@NoBlocking`/`@Pure`), newly added capability imports (`std.ffi`/`std.net`/`std.http`/`std.process`/`std.os`/`std.fs`/`std.tls`), newly introduced FFI attributes (`@Extern`/`@Link`), and forward-compatible function `effects` expansions (`schemaVersion >= 2`):
 
 ```sh
 lin inspect . --format json > after-inspect.json
@@ -61,7 +63,7 @@ lin-audit diff --before-inspect before-inspect.json --after-inspect after-inspec
   --fail-on-breaking --fail-on-risk
 ```
 
-Add `--before-audit <a.json> --after-audit <b.json>` to merge `lin-audit --json` finding deltas, or `--json` for machine-readable CI/AI output.
+Also supports `--before-official-audit <a.json> --after-official-audit <b.json>`, `--before-lins-lock <a.lock> --after-lins-lock <b.lock>`, `--before-audit <a.json> --after-audit <b.json>`, and `--json` for machine-readable CI/AI output.
 
 ## Public API
 
@@ -83,11 +85,15 @@ Add `--before-audit <a.json> --after-audit <b.json>` to merge `lin-audit --json`
 - `DiffError` / `ChangeSeverity` / `DiffEntry` / `BehaviorDiffReport` (`BreakingCount()`, `RiskCount()`, `AdditiveCount()`, `InfoCount()`, `Passed()`)
 - `DiffInspectJson(beforeJson: String, afterJson: String) -> BehaviorDiffReport ! DiffError`
 - `DiffAuditJson(beforeJson: String, afterJson: String) -> BehaviorDiffReport ! DiffError`
+- `DiffOfficialAuditJson(beforeJson: String, afterJson: String) -> BehaviorDiffReport ! DiffError`
+- `DiffLinsLock(beforeLock: String, afterLock: String) -> BehaviorDiffReport`
 - `MergeBehaviorDiffs(a: BehaviorDiffReport, b: BehaviorDiffReport) -> BehaviorDiffReport`
 - `FormatDiffTerminal(report: BehaviorDiffReport, noColor: Bool) -> String`
 - `FormatDiffJson(report: BehaviorDiffReport) -> String`
 
-## Rules (22 Built-in)
+## Rules (19 Built-in)
+
+In `0.5.0`, rules overlapping with official `lin lint` / compiler checks (`LIN001`, `LIN004`, `LIN005`) were deduplicated, and byte-level scanning uses SIMD fast paths.
 
 | Rule ID | Severity | Description |
 | :--- | :---: | :--- |
@@ -111,12 +117,10 @@ Add `--before-audit <a.json> --after-audit <b.json>` to merge `lin-audit --json`
 | `LIN001` | `Warn` | Deprecated `I64ToString` call; prefer `x.ToString()` (C15). |
 | `LIN002` | `Error` | Top-level `const` `Array` declaration; prefer `.rodata` `Slice[T]` (C3). |
 | `LIN003` | `Error` | `pub fun Main()` defined in library `src/` (C14). |
-| `LIN004` | `Error` | Bare `for` loop immediately after `=>` in `match` arm (`ISSUE-071`). |
-| `LIN005` | `Warn` | Early `return` inside `spawn` block may drop return value (C2 / `ISSUE-057`). |
 
 ## Performance Baselines
 
-Measured on `aarch64-macos` with `lin 0.21.0` (`lin bench . --samples 5 --time 200ms`):
+Historical baseline measured on `aarch64-macos` with `lin 0.21.0` (`lin bench . --samples 5 --time 200ms`):
 
 | Benchmark | Median | Throughput | B/op | allocs/op |
 | :--- | :---: | :---: | :---: | :---: |
@@ -130,7 +134,7 @@ Measured on `aarch64-macos` with `lin 0.21.0` (`lin bench . --samples 5 --time 2
 - Lexical line-oriented scanner (with comment/string masking) rather than a full compiler AST parser; complex multi-line `match` or `spawn` constructs may require manual review.
 - Symbolic links and `.git`, `.lin`, `node_modules`, and `target` directories are skipped during workspace traversal.
 - `cmd/lin-audit/main.lin` is exposed via `[[bin]]` for `lin install lin-community/lin-audit` and `lin build cmd/lin-audit`.
-- Requires Lin `>=0.21.0` (verified on `0.21.0` and `0.21.3`).
+- Requires Lin `>=0.22.0`.
 
 ## Links
 

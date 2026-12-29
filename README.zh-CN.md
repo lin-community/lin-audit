@@ -1,5 +1,7 @@
 # lin-audit
 
+[English](README.md) | 简体中文
+
 纯 Lin 实现的工作区静态检查、依赖审计与 C1–C20 规范扫描库（兼 CLI 包装器）。支持圆角细框终端报表（尊重 `NO_COLOR`）、JSON 以及可直接接入 GitHub Code Scanning 的 SARIF 2.1.0 报告。
 
 零 `unsafe`、零 FFI，仅依赖纯注册表包 `toml` 与 `semver`。
@@ -20,7 +22,7 @@ lin install lin-community/lin-audit
 
 ```toml
 [dependencies]
-lin_audit = { pkg = "lin-community/lin-audit", version = ">=0.3.1" }
+lin_audit = { pkg = "lin-community/lin-audit", version = ">=0.5.0" }
 ```
 
 ## 快速开始
@@ -52,7 +54,7 @@ pub fun RunAudit(rootDir: String) {
 
 ### 语义 API 与行为边界 Diff（`lin-audit diff`）
 
-对比前后两次 `lin inspect --format json` 快照（可选叠加 `lin-audit --json` 审计报告），自动识别破坏性公开 API 变更、安全约束移除（`@NoGC`/`@NoAlloc`/`@NoBlocking`/`@Pure`）、新增能力导入（`std.ffi`/`std.net`/`std.http`/`std.process`/`std.os`/`std.fs`/`std.tls`）、新增 FFI 属性（`@Extern`/`@Link`），并前向兼容 `schemaVersion >= 2` 的函数级 `effects` 扩展：
+支持对比官方 `lin audit --json` 报告、`.lins.lock` 快照、前后两次 `lin inspect --format json` 快照以及 `lin-audit --json` 审计报告，自动识别破坏性公开 API 变更、安全约束移除（`@NoGC`/`@NoAlloc`/`@NoBlocking`/`@Pure`）、新增能力导入（`std.ffi`/`std.net`/`std.http`/`std.process`/`std.os`/`std.fs`/`std.tls`）、新增 FFI 属性（`@Extern`/`@Link`），并前向兼容 `schemaVersion >= 2` 的函数级 `effects` 扩展：
 
 ```sh
 lin inspect . --format json > after-inspect.json
@@ -60,7 +62,7 @@ lin-audit diff --before-inspect before-inspect.json --after-inspect after-inspec
   --fail-on-breaking --fail-on-risk
 ```
 
-支持追加 `--before-audit <a.json> --after-audit <b.json>` 合并静态审计增量，以及 `--json` 输出供 CI / AI Agent 消费。
+同时支持 `--before-official-audit <a.json> --after-official-audit <b.json>`、`--before-lins-lock <a.lock> --after-lins-lock <b.lock>`、`--before-audit <a.json> --after-audit <b.json>` 以及 `--json` 输出供 CI / AI Agent 消费。
 
 ## 公开 API
 
@@ -78,11 +80,15 @@ lin-audit diff --before-inspect before-inspect.json --after-inspect after-inspec
 - `DiffError` / `ChangeSeverity` / `DiffEntry` / `BehaviorDiffReport`（提供 `BreakingCount()`、`RiskCount()`、`AdditiveCount()`、`InfoCount()`、`Passed()`）
 - `DiffInspectJson(beforeJson: String, afterJson: String) -> BehaviorDiffReport ! DiffError`
 - `DiffAuditJson(beforeJson: String, afterJson: String) -> BehaviorDiffReport ! DiffError`
+- `DiffOfficialAuditJson(beforeJson: String, afterJson: String) -> BehaviorDiffReport ! DiffError`
+- `DiffLinsLock(beforeLock: String, afterLock: String) -> BehaviorDiffReport`
 - `MergeBehaviorDiffs(a: BehaviorDiffReport, b: BehaviorDiffReport) -> BehaviorDiffReport`
 - `FormatDiffTerminal(report: BehaviorDiffReport, noColor: Bool) -> String`
 - `FormatDiffJson(report: BehaviorDiffReport) -> String`
 
-## 内置规则（22 条）
+## 内置规则（19 条）
+
+`0.5.0` 已去除与官方 `lin lint` / 编译器重复的规则（`LIN001`、`LIN004`、`LIN005`），并在字节级扫描路径引入 SIMD 加速。
 
 | 规则编号 | 级别 | 说明 |
 | :--- | :---: | :--- |
@@ -106,12 +112,10 @@ lin-audit diff --before-inspect before-inspect.json --after-inspect after-inspec
 | `LIN001` | `Warn` | 调用即将废弃的 `I64ToString`，建议改为 `x.ToString()`（C15）。 |
 | `LIN002` | `Error` | 顶层 `const Array` 声明，建议改为 `.rodata Slice[T]`（C3）。 |
 | `LIN003` | `Error` | 库目录 `src/` 内定义了 `pub fun Main()`（C14）。 |
-| `LIN004` | `Error` | `match` 分支 `=>` 后直接跟裸 `for` 循环，需加 `{ for ... }`（`ISSUE-071`）。 |
-| `LIN005` | `Warn` | `spawn` 块内早退 `return` 可能丢失返回值（C2 / `ISSUE-057`）。 |
 
 ## 性能基线（Performance Baselines）
 
-实测环境：`aarch64-macos` / `lin 0.21.0`（`lin bench . --samples 5 --time 200ms`）：
+历史基线实测环境：`aarch64-macos` / `lin 0.21.0`（`lin bench . --samples 5 --time 200ms`）：
 
 | 基准项 | 中位数（Median） | 吞吐（Throughput） | B/op | allocs/op |
 | :--- | :---: | :---: | :---: | :---: |
@@ -125,7 +129,7 @@ lin-audit diff --before-inspect before-inspect.json --after-inspect after-inspec
 - 基于行扫描与注释/字符串掩码的轻量词法分析器，而非完整编译器 AST 解析；极复杂的跨行 `match` / `spawn` 建议结合人工复核。
 - 遍历工作区时自动跳过符号链接以及 `.git`、`.lin`、`node_modules`、`target` 目录。
 - `cmd/lin-audit/main.lin` 已通过 `[[bin]]` 暴露，可直接通过 `lin install lin-community/lin-audit` 或 `lin build cmd/lin-audit` 构建。
-- 最低兼容 Lin `>=0.21.0`（已于 `0.21.0` 与 `0.21.3` 双版本验证）。
+- 最低兼容 Lin `>=0.22.0`。
 
 ## 相关链接
 
