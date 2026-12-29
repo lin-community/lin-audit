@@ -229,15 +229,7 @@ fun TestCleanWorkspaceZeroFalsePositives(t: ^testing.Test) {
 @Test
 fun TestManifestRules(t: ^testing.Test) {
 	let pathKey = "pa" + "th"
-	let badManifest = """
-		[package]
-		name = "bad-pkg"
-		version = "v0.1.0"
-		pure = true
-
-		[dependencies]
-		local_dep = { 
-		""" + pathKey + """
+	let badManifest = #"[package]\#nname = "bad-pkg"\#nversion = "v0.1.0"\#npure = true\#n\#n[dependencies]\#nlocal_dep = { "# + pathKey + """
 		 = "../local" }
 		"lin-community/json-schema" = ">=0.1.0"
 		bad_ver = "not-a-semver"
