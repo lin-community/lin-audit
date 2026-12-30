@@ -5,25 +5,21 @@ import std.strings
 import toml
 
 fun FindLineContaining(src: String, needle: String) -> I64 {
-	if needle.Len() == 0 {
+	let hay = src.Bytes()
+	let pat = needle.Bytes()
+	let pos = BytesIndexOf(hay, pat, 0)
+	if pos <= 0 {
 		return 1
 	}
 	var line: I64 = 1
-	var lineStart: I64 = 0
-	let n = src.Len()
 	var i: I64 = 0
-	for i <= n {
-		if i == n || src.ByteAt(i) == b'\n' {
-			let seg = String.FromBytes(src.Bytes()[lineStart..i])
-			if seg.Contains(needle) {
-				return line
-			}
+	for i < pos {
+		if hay[i] == b'\n' {
 			line += 1
-			lineStart = i + 1
 		}
 		i += 1
 	}
-	1
+	line
 }
 
 fun HasPathAssignInBytes(rawLine: Slice[U8], pathTok: Slice[U8]) -> Bool {

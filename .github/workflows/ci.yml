@@ -21,6 +21,10 @@ jobs:
         os: [ubuntu-latest, windows-latest]
 
     steps:
+      - name: Configure LF line endings (Windows)
+        if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
+
       - uses: actions/checkout@v4
 
       - name: Install Lin (Unix)
@@ -60,10 +64,11 @@ jobs:
         if: runner.os == 'Linux'
         run: lin test --no-cache --race -v .
 
-      - name: Pure-Lin boundary and leak scan
+      - name: Pure-Lin boundary, leak, and <=600L gate
         if: runner.os == 'Linux'
         shell: bash
         run: |
+          set -euo pipefail
           if grep -RIn --include='*.lin' -E 'import (std|core)\.ffi|@Extern|@Link' src/*.lin | grep -v '_test\.lin' | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' | grep -q .; then
             echo "forbidden ffi marker found in non-test source" >&2
             exit 1
@@ -72,3 +77,21 @@ jobs:
             echo "forbidden local path, legacy URL, or path dependency found" >&2
             exit 1
           fi
+          python3 - <<'PY'
+          import os, sys
+          limit = 600
+          bad = []
+          for root, dirs, files in os.walk('.'):
+              dirs[:] = [d for d in dirs if d not in ('.git', '.lin', 'target')]
+              for f in sorted(files):
+                  if not f.endswith('.lin'):
+                      continue
+                  p = os.path.join(root, f)
+                  with open(p, 'r', encoding='utf-8') as fh:
+                      n = sum(1 for _ in fh)
+                  if n > limit:
+                      bad.append(f"{p}: {n} lines > {limit}")
+          if bad:
+              print('\n'.join(bad), file=sys.stderr)
+              sys.exit(1)
+          PY
