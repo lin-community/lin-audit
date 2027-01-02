@@ -1,6 +1,6 @@
 [package]
 name = "lin-audit"
-version = "0.5.2"
+version = "0.5.3"
 entry = "src"
 lin = ">=0.22.0"
 description = "Pure-Lin workspace linter, dependency auditor, and C1-C20 hygiene checker with Terminal, JSON, and SARIF 2.1.0 reporters."
@@ -14,3 +14,5 @@ entry = "cmd/lin-audit"
 [dependencies]
 "lin-community/toml" = ">=0.2.0"
 "lin-community/semver" = ">=0.1.0"
+"lin-community/stdio" = ">=0.1.0"
+"lin-community/console" = ">=0.1.0"

@@ -1,5 +1,7 @@
 //! Terminal and JSON formatters for `BehaviorDiffReport`.
 
+import std.json
+
 fun DiffSeverityColor(sev: ChangeSeverity) -> String {
 	match sev {
 		.Breaking => ROSE
@@ -83,51 +85,35 @@ pub fun FormatDiffTerminal(report: BehaviorDiffReport, noColor: Bool) -> String 
 	sb.Build()
 }
 
-/// Formats a `BehaviorDiffReport` as a compact deterministic JSON object.
+/// Formats a `BehaviorDiffReport` as a compact deterministic JSON object using `std.json.Encoder`.
 pub fun FormatDiffJson(report: BehaviorDiffReport) -> String {
-	let sb = StringBuilder.WithCapacity(256 + report.entries.Len() * 180)
-	sb.Append(#"{"beforeSchemaVersion":"#)
-	sb.Append(report.beforeSchemaVersion.ToString())
-	sb.Append(#","afterSchemaVersion":"#)
-	sb.Append(report.afterSchemaVersion.ToString())
-	sb.Append(#","effectsAvailable":"#)
-	sb.Append(if report.effectsAvailable {
-		"true"
-	} else {
-		"false"
-	})
-	sb.Append(#","passed":"#)
-	sb.Append(if report.Passed() { "true" } else { "false" })
-	sb.Append(#","breakingCount":"#)
-	sb.Append(report.BreakingCount().ToString())
-	sb.Append(#","riskCount":"#)
-	sb.Append(report.RiskCount().ToString())
-	sb.Append(#","additiveCount":"#)
-	sb.Append(report.AdditiveCount().ToString())
-	sb.Append(#","infoCount":"#)
-	sb.Append(report.InfoCount().ToString())
-	sb.Append(#","entries":["#)
+	var enc = json.Encoder.WithCapacity(256 + report.entries.Len() * 180)
+	_ = enc.BeginStruct("BehaviorDiffReport", 9)
+	_ = enc.WriteFieldI64(0, "beforeSchemaVersion", report.beforeSchemaVersion)
+	_ = enc.WriteFieldI64(1, "afterSchemaVersion", report.afterSchemaVersion)
+	_ = enc.WriteFieldBool(2, "effectsAvailable", report.effectsAvailable)
+	_ = enc.WriteFieldBool(3, "passed", report.Passed())
+	_ = enc.WriteFieldI64(4, "breakingCount", report.BreakingCount())
+	_ = enc.WriteFieldI64(5, "riskCount", report.RiskCount())
+	_ = enc.WriteFieldI64(6, "additiveCount", report.AdditiveCount())
+	_ = enc.WriteFieldI64(7, "infoCount", report.InfoCount())
+	_ = enc.WriteFieldKey(8, "entries")
+	_ = enc.BeginSeq(report.entries.Len())
 	var i: I64 = 0
 	for i < report.entries.Len() {
-		if i > 0 {
-			sb.Append(",")
-		}
 		let e = report.entries[i]
-		sb.Append(#"{"category":"#)
-		AppendJsonStr(sb, e.category)
-		sb.Append(#","severity":"#)
-		AppendJsonStr(sb, e.severity.AsString())
-		sb.Append(#","symbol":"#)
-		AppendJsonStr(sb, e.symbol)
-		sb.Append(#","summary":"#)
-		AppendJsonStr(sb, e.summary)
-		sb.Append(#","before":"#)
-		AppendJsonStr(sb, e.before)
-		sb.Append(#","after":"#)
-		AppendJsonStr(sb, e.after)
-		sb.Append("}")
+		_ = enc.BeginSeqElem(i)
+		_ = enc.BeginStruct("Entry", 6)
+		_ = enc.WriteFieldString(0, "category", e.category)
+		_ = enc.WriteFieldString(1, "severity", e.severity.AsString())
+		_ = enc.WriteFieldString(2, "symbol", e.symbol)
+		_ = enc.WriteFieldString(3, "summary", e.summary)
+		_ = enc.WriteFieldString(4, "before", e.before)
+		_ = enc.WriteFieldString(5, "after", e.after)
+		_ = enc.EndStruct()
 		i += 1
 	}
-	sb.Append("]}")
-	sb.Build()
+	_ = enc.EndSeq()
+	_ = enc.EndStruct()
+	enc.Finish()
 }

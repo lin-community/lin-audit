@@ -1,5 +1,6 @@
 //! Terminal, JSON, and SARIF 2.1.0 report formatters for `lin-audit`.
 
+import std.json
 import std.strings
 
 const RESET: String = "\x1B[0m"
@@ -89,131 +90,115 @@ pub fun FormatTerminal(report: AuditReport, noColor: Bool) -> String {
 	sb.Build()
 }
 
-fun AppendJsonStr(sb: StringBuilder, s: String) {
-	sb.AppendByte(b'"')
-	let bs = s.Bytes()
-	let n = bs.Len()
-	var segStart: I64 = 0
-	var i: I64 = 0
-	for i < n {
-		let b = bs[i]
-		if b == b'"' || b == b'\\' || b < 0x20u8 {
-			if i > segStart {
-				sb.Append(s.Slice(segStart, i))
-			}
-			if b == b'"' {
-				sb.Append(#"\""#)
-			} else if b == b'\\' {
-				sb.Append(#"\\"#)
-			} else if b == b'\n' {
-				sb.Append("\\n")
-			} else if b == b'\r' {
-				sb.Append("\\r")
-			} else if b == b'\t' {
-				sb.Append("\\t")
-			} else {
-				let digits = b"0123456789abcdef"
-				sb.Append("\\u00")
-				sb.AppendByte(digits[((b as I64) >> 4) & 15])
-				sb.AppendByte(digits[(b as I64) & 15])
-			}
-			segStart = i + 1
-		}
-		i += 1
-	}
-	if segStart == 0 {
-		sb.Append(s)
-	} else if segStart < n {
-		sb.Append(s.Slice(segStart, n))
-	}
-	sb.AppendByte(b'"')
-}
-
-/// Formats an `AuditReport` as a compact JSON object.
+/// Formats an `AuditReport` as a compact JSON object using `std.json.Encoder`.
 pub fun FormatJson(report: AuditReport) -> String {
-	let errors = report.ErrorCount()
-	let warns = report.WarnCount()
-	let infos = report.InfoCount()
-	let sb = StringBuilder.WithCapacity(256 + report.findings.Len() * 140)
-	sb.Append(#"{"filesScanned":"#)
-	sb.AppendI64(report.filesScanned)
-	sb.Append(#","errorCount":"#)
-	sb.AppendI64(errors)
-	sb.Append(#","warnCount":"#)
-	sb.AppendI64(warns)
-	sb.Append(#","infoCount":"#)
-	sb.AppendI64(infos)
-	sb.Append(#","findings":["#)
+	var enc = json.Encoder.WithCapacity(256 + report.findings.Len() * 140)
+	_ = enc.BeginStruct("AuditReport", 5)
+	_ = enc.WriteFieldI64(0, "filesScanned", report.filesScanned)
+	_ = enc.WriteFieldI64(1, "errorCount", report.ErrorCount())
+	_ = enc.WriteFieldI64(2, "warnCount", report.WarnCount())
+	_ = enc.WriteFieldI64(3, "infoCount", report.InfoCount())
+	_ = enc.WriteFieldKey(4, "findings")
+	_ = enc.BeginSeq(report.findings.Len())
 	var i: I64 = 0
 	for i < report.findings.Len() {
-		if i > 0 {
-			sb.AppendByte(b',')
-		}
 		let f = report.findings[i]
-		sb.Append(#"{"ruleId":"#)
-		AppendJsonStr(sb, f.ruleId)
-		sb.Append(#","severity":"#)
-		AppendJsonStr(sb, f.severity.AsString())
-		sb.Append(#","file":"#)
-		AppendJsonStr(sb, NormalizeRelPath(f.file))
-		sb.Append(#","line":"#)
-		sb.AppendI64(f.line)
-		sb.Append(#","message":"#)
-		AppendJsonStr(sb, f.message)
-		sb.AppendByte(b'}')
+		_ = enc.BeginSeqElem(i)
+		_ = enc.BeginStruct("Finding", 5)
+		_ = enc.WriteFieldString(0, "ruleId", f.ruleId)
+		_ = enc.WriteFieldString(1, "severity", f.severity.AsString())
+		_ = enc.WriteFieldString(2, "file", NormalizeRelPath(f.file))
+		_ = enc.WriteFieldI64(3, "line", f.line)
+		_ = enc.WriteFieldString(4, "message", f.message)
+		_ = enc.EndStruct()
 		i += 1
 	}
-	sb.Append("]}")
-	sb.Build()
+	_ = enc.EndSeq()
+	_ = enc.EndStruct()
+	enc.Finish()
 }
 
 /// Formats an `AuditReport` as a valid SARIF 2.1.0 JSON document suitable for GitHub Code Scanning.
 pub fun FormatSarif(report: AuditReport) -> String {
 	let rules = RuleCatalog()
-	let sb = StringBuilder.WithCapacity(2048 + report.findings.Len() * 260)
-	sb.Append(#"{"version":"2.1.0","$schema":"https://json.schemastore.org/sarif-2.1.0.json","runs":[{"tool":{"driver":{"name":"lin-audit","version":"0.5.1","informationUri":"https://github.com/lin-community/lin-audit","rules":["#)
+	var enc = json.Encoder.WithCapacity(2048 + report.findings.Len() * 260)
+	_ = enc.BeginStruct("SarifLog", 3)
+	_ = enc.WriteFieldString(0, "version", "2.1.0")
+	_ = enc.WriteFieldString(1, "$schema", "https://json.schemastore.org/sarif-2.1.0.json")
+	_ = enc.WriteFieldKey(2, "runs")
+	_ = enc.BeginSeq(1)
+	_ = enc.BeginSeqElem(0)
+	_ = enc.BeginStruct("Run", 2)
 
+	_ = enc.WriteFieldKey(0, "tool")
+	_ = enc.BeginStruct("Tool", 1)
+	_ = enc.WriteFieldKey(0, "driver")
+	_ = enc.BeginStruct("Driver", 4)
+	_ = enc.WriteFieldString(0, "name", "lin-audit")
+	_ = enc.WriteFieldString(1, "version", "0.5.1")
+	_ = enc.WriteFieldString(2, "informationUri", "https://github.com/lin-community/lin-audit")
+	_ = enc.WriteFieldKey(3, "rules")
+	_ = enc.BeginSeq(rules.Len())
 	var r: I64 = 0
 	for r < rules.Len() {
-		if r > 0 {
-			sb.AppendByte(b',')
-		}
 		let meta = rules[r]
-		sb.Append(#"{"id":"#)
-		AppendJsonStr(sb, meta.id)
-		sb.Append(#","name":"#)
-		AppendJsonStr(sb, meta.name)
-		sb.Append(#","shortDescription":{"text":"#)
-		AppendJsonStr(sb, meta.shortDescription)
-		sb.Append(#"},"defaultConfiguration":{"level":"#)
-		AppendJsonStr(sb, meta.defaultSeverity.SarifLevel())
-		sb.Append("}}")
+		_ = enc.BeginSeqElem(r)
+		_ = enc.BeginStruct("Rule", 4)
+		_ = enc.WriteFieldString(0, "id", meta.id)
+		_ = enc.WriteFieldString(1, "name", meta.name)
+		_ = enc.WriteFieldKey(2, "shortDescription")
+		_ = enc.BeginStruct("Text", 1)
+		_ = enc.WriteFieldString(0, "text", meta.shortDescription)
+		_ = enc.EndStruct()
+		_ = enc.WriteFieldKey(3, "defaultConfiguration")
+		_ = enc.BeginStruct("Cfg", 1)
+		_ = enc.WriteFieldString(0, "level", meta.defaultSeverity.SarifLevel())
+		_ = enc.EndStruct()
+		_ = enc.EndStruct()
 		r += 1
 	}
+	_ = enc.EndSeq()
+	_ = enc.EndStruct()
+	_ = enc.EndStruct()
 
-	sb.Append(#"]}},"results":["#)
-
+	_ = enc.WriteFieldKey(1, "results")
+	_ = enc.BeginSeq(report.findings.Len())
 	var i: I64 = 0
 	for i < report.findings.Len() {
-		if i > 0 {
-			sb.AppendByte(b',')
-		}
 		let f = report.findings[i]
 		let lineNum: I64 = if f.line > 0 { f.line } else { 1 }
-		sb.Append(#"{"ruleId":"#)
-		AppendJsonStr(sb, f.ruleId)
-		sb.Append(#","level":"#)
-		AppendJsonStr(sb, f.severity.SarifLevel())
-		sb.Append(#","message":{"text":"#)
-		AppendJsonStr(sb, f.message)
-		sb.Append(#"},"locations":[{"physicalLocation":{"artifactLocation":{"uri":"#)
-		AppendJsonStr(sb, NormalizeRelPath(f.file))
-		sb.Append(#"},"region":{"startLine":"#)
-		sb.AppendI64(lineNum)
-		sb.Append("}}}]}")
+		_ = enc.BeginSeqElem(i)
+		_ = enc.BeginStruct("Result", 4)
+		_ = enc.WriteFieldString(0, "ruleId", f.ruleId)
+		_ = enc.WriteFieldString(1, "level", f.severity.SarifLevel())
+		_ = enc.WriteFieldKey(2, "message")
+		_ = enc.BeginStruct("Text", 1)
+		_ = enc.WriteFieldString(0, "text", f.message)
+		_ = enc.EndStruct()
+		_ = enc.WriteFieldKey(3, "locations")
+		_ = enc.BeginSeq(1)
+		_ = enc.BeginSeqElem(0)
+		_ = enc.BeginStruct("Loc", 1)
+		_ = enc.WriteFieldKey(0, "physicalLocation")
+		_ = enc.BeginStruct("PhysLoc", 2)
+		_ = enc.WriteFieldKey(0, "artifactLocation")
+		_ = enc.BeginStruct("ArtifactLoc", 1)
+		_ = enc.WriteFieldString(0, "uri", NormalizeRelPath(f.file))
+		_ = enc.EndStruct()
+		_ = enc.WriteFieldKey(1, "region")
+		_ = enc.BeginStruct("Region", 1)
+		_ = enc.WriteFieldI64(0, "startLine", lineNum)
+		_ = enc.EndStruct()
+		_ = enc.EndStruct()
+		_ = enc.EndStruct()
+		_ = enc.EndSeq()
+		_ = enc.EndStruct()
 		i += 1
 	}
+	_ = enc.EndSeq()
 
-	sb.Append("]}]}")
-	sb.Build()
+	_ = enc.EndStruct()
+	_ = enc.EndSeq()
+	_ = enc.EndStruct()
+	enc.Finish()
 }

@@ -1,5 +1,6 @@
 @file:When(BuildTarget.IS_TEST)
 
+import console
 import std.fs
 import std.json
 import std.path
@@ -537,4 +538,37 @@ fun TestAuditWorkspaceErrorCases(t: ^testing.Test) {
 		.Ok(_) => t.Fail("expected error when rootDir is a file")
 		.Err(_) => {}
 	}
+}
+
+@Test
+fun TestConsoleMemoryNoColorAndStderrSeparation(t: ^testing.Test) {
+	let report = AuditReport{
+		filesScanned: 2
+		findings: [
+			Finding{
+				ruleId: "SAFE003"
+				severity: .Error
+				file: "src/a.lin"
+				line: 4
+				message: "missing safety comment"
+			},
+		]
+	}
+	var c = console.Memory("")
+	let noColor = !c.Config().color
+	t.Assert(noColor)
+	_ = c.Print(FormatTerminal(report, noColor))
+	_ = c.Fail("audit failed with 1 error")
+	let out = match c.Stdout() {
+		.Ok(s) => s
+		.Err(_) => ""
+	}
+	let err = match c.Stderr() {
+		.Ok(s) => s
+		.Err(_) => ""
+	}
+	t.Assert(!out.Contains("\x1B["), "Memory console stdout must contain zero ANSI escapes")
+	t.Assert(!err.Contains("\x1B["), "Memory console stderr must contain zero ANSI escapes")
+	t.Assert(out.Contains("SAFE003"))
+	t.Assert(err.Contains("[error] audit failed with 1 error"))
 }

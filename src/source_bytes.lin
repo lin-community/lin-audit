@@ -19,8 +19,8 @@ pub fun CheckUtf8BomCrlf(data: Slice[U8]) -> EncodingCheckResult {
 	var line: I64 = 1
 	var i: I64 = if hasBom { 3 } else { 0 }
 	if n - i >= 16 {
-		// SAFETY: loop checks overflow-safe `n - i >= 16` before loading 16B via `U8x16.Load`.
 		fixed (data) {
+			// SAFETY: `data` is pinned for `[0, n)` and every loop iteration checks overflow-safe `n - i >= 16` before `U8x16.Load(p + i)` and `n - i >= 2` before `p[i + 1]`.
 			unsafe {
 				let p = data.AsPtr()
 				let crVec = simd.U8x16.Splat(b'\r')
